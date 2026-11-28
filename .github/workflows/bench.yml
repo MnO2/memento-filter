@@ -1,0 +1,51 @@
+name: Benchmark
+
+# Runs the comparison against the authors' implementation on a GitHub-hosted
+# x86-64 runner at small table sizes, and puts the tables in the job summary.
+#
+# Shared virtual machines are noisy. Read the result as a check that the
+# comparison builds and behaves the same way on x86-64 (where the reference
+# is compiled unmodified and both sides use `pdep`), not as a measurement.
+# docs/benchmarks.md has the measured numbers.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - benches/**
+      - scripts/bench-reference.sh
+      - scripts/bench-report.py
+      - .github/workflows/bench.yml
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    name: Against the reference implementation (x86-64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Describe the machine
+        run: |
+          {
+            echo '```text'
+            lscpu | grep -E '^(Model name|CPU\(s\)|L[123]d? cache)' || true
+            grep -q -w bmi2 /proc/cpuinfo && echo "BMI2: yes" || echo "BMI2: no"
+            cc --version | head -n 1
+            rustc --version
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # One more fingerprint bit for the reference: both tables then use the
+      # same memory and run at the same load (see docs/benchmarks.md).
+      - name: Run both implementations
+        run: MEMENTO_BENCH_RUNS=3 ./scripts/bench-reference.sh 16 20 | tee results.txt
+        env:
+          MEMENTO_REFERENCE_EXTRA_FP_BITS: "1"
+      - name: Report
+        run: python3 scripts/bench-report.py results.txt | tee -a "$GITHUB_STEP_SUMMARY"

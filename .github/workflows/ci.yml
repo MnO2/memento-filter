@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    name: Format, Clippy, docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # Pinned, so that a new compiler release cannot break the build with new lints.
+      - name: Install Rust 1.97
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.97.0
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo doc --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86-64
+            os: ubuntu-latest
+            toolchain: stable
+            rustflags: ""
+          # Exercises the `pdep` implementation of `select`, the only unsafe code.
+          - name: Linux x86-64 with BMI2
+            os: ubuntu-latest
+            toolchain: stable
+            rustflags: "-C target-cpu=x86-64-v3"
+          - name: macOS arm64
+            os: macos-latest
+            toolchain: stable
+            rustflags: ""
+          - name: MSRV
+            os: ubuntu-latest
+            toolchain: "1.82"
+            rustflags: ""
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust ${{ matrix.toolchain }}
+        run: |
+          rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+          rustup default ${{ matrix.toolchain }}
+      - name: Tests (unit, reference model, API, Lean golden vectors, doctests)
+        run: cargo test
+      - name: Benchmark smoke run
+        run: cargo test --benches
+      - name: Examples
+        run: |
+          cargo run --example basic
+          cargo run --release --example range_scan
+          cargo run --release --example growth
+
+  lean:
+    name: Lean proofs and differential test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the proofs and audit their axioms
+        run: ./scripts/check-lean.sh
+      - name: Differential test against the Lean executable model
+        run: cargo test --test lean_conformance
+        env:
+          MEMENTO_REQUIRE_LEAN: "1"
+          MEMENTO_FUZZ_ROUNDS: "10"
