@@ -1,0 +1,10 @@
+name = "memento"
+version = "0.1.0"
+defaultTargets = ["Memento", "memento-model"]
+
+[[lean_lib]]
+name = "Memento"
+
+[[lean_exe]]
+name = "memento-model"
+root = "Main"

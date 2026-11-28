@@ -1,0 +1,23 @@
+[package]
+name = "memento-filter"
+version = "0.1.0"
+edition = "2021"
+description = "Memento filter: a dynamic, expandable range filter (SIGMOD 2025), with a Lean 4 verified reference model"
+license = "MIT OR Apache-2.0"
+keywords = ["filter", "range-filter", "quotient-filter", "memento", "amq"]
+categories = ["data-structures", "algorithms"]
+exclude = ["lean/.lake"]
+
+[lib]
+name = "memento_filter"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+debug = 1
+
+[profile.test]
+opt-level = 2

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Mutation test for src/filter.rs.
+
+Applies hand-picked single-line bugs to a scratch copy of the crate, one at a
+time, and checks that the test suite fails for each. A mutant that makes the
+tests hang counts as caught. Usage:
+
+    python3 scripts/mutation-test.py [scratch-dir]
+
+`cargo fmt` must have been run first: the patterns match formatted source.
+"""
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TIMEOUT_SECONDS = 240
+
+# (name, original text, replacement). Each original must occur exactly once.
+MUTANTS = [
+    # insertion: block offsets, run-end bits, gap handling
+    ("offsets-multi", "for &e in &empties {\n            for b in (q >> 6) + 1..=(e >> 6) {",
+     "for &e in &empties {\n            for b in (q >> 6) + 2..=(e >> 6) {"),
+    ("offsets-single", "for b in (q >> 6) + 1..=(e >> 6) {\n                self.inc_offset(b);\n            }\n            self.used += 1;",
+     "for b in (q >> 6) + 2..=(e >> 6) {\n                self.inc_offset(b);\n            }\n            self.used += 1;"),
+    ("gap-clear", "move_bits::<2, 1>(&mut self.meta, pos, pos + 1, e - pos);\n                self.clear_runend(pos);",
+     "move_bits::<2, 1>(&mut self.meta, pos, pos + 1, e - pos);"),
+    ("single-runend", "self.set_slot(bx.pos + 1, hi);\n                if bx.pos + 1 == run_end {",
+     "self.set_slot(bx.pos + 1, hi);\n                if false {"),
+    ("new-run-pos", "let pos = q.max(self.runs_end(q));", "let pos = q;"),
+    ("box-order", "if bx.phi > phi {\n                break;", "if bx.phi >= phi + 2 {\n                break;"),
+    # tails
+    ("add-digit", "self.set_cell(tb, nd - 1, big as u64);", "self.set_cell(tb, nd - 1, (big - 1) as u64);"),
+    ("add-zero", "zero_bits::<1, 0>(&mut self.slots, at * w, delta * w);", ""),
+    ("multi-add-min", "self.set_slot(bx.pos + 1, m);\n            (bx.b, 0)", "self.set_slot(bx.pos + 1, m);\n            (bx.b, c)"),
+    ("remove-digit", "self.set_cell(tb, nd - 2, (big - 1) as u64);", "self.set_cell(tb, nd - 2, big as u64);"),
+    ("multi-remove-1", "Kind::Multi if bx.count >= 2 =>", "Kind::Multi if bx.count >= 1 =>"),
+    ("lower-bound", "if self.cell(tail_bit, nd + mid) < m {", "if self.cell(tail_bit, nd + mid) <= m {"),
+    ("parse-pair", "if a < s1 {\n                    return BoxInfo", "if a <= s1 {\n                    return BoxInfo"),
+    # navigation
+    ("run-bounds-long", "q.max(self.runs_end(q - 1))", "q"),
+    ("run-bounds-mask", "(1u64 << span) - 1", "(1u64 << span)"),
+    ("big-offset", "self.big_offsets[&b]\n", "self.big_offsets[&b] + 1\n"),
+    ("inc-offset", "if o < BIG_OFFSET - 1 {", "if o < BIG_OFFSET {"),
+    # queries
+    ("probe-tail", "if i < count && self.cell(tb, nd + i) <= hi {", "if i < count && self.cell(tb, nd + i) < hi {"),
+    ("probe-max", "if lo <= s1 || m0 <= hi {", "if lo <= s1 {"),
+    ("fp-age", "qf.wrapping_shl(phi.trailing_zeros())", "qf"),
+    ("range-hi", "self.probe(p_hi, 0, hi & mmask)", "self.probe(p_hi, 0, mmask)"),
+    ("range-lo", "self.probe(p_lo, lo & mmask, mmask)", "self.probe(p_lo, 0, mmask)"),
+    ("range-cap", "if p_hi - p_lo >= self.max_range_probes {", "if p_hi - p_lo > self.max_range_probes {"),
+    ("range-middle", "while p < p_hi {\n            if self.probe(p, 0, mmask) {", "while p + 1 < p_hi {\n            if self.probe(p, 0, mmask) {"),
+    # deletion
+    ("remove-longest", "bx.phi.trailing_zeros() < b.phi.trailing_zeros()", "bx.phi.trailing_zeros() > b.phi.trailing_zeros()"),
+    ("rm-stop", "let t = self.pending(stop, false);", "let t = self.pending(stop, true);"),
+    ("pending-spill", "return off - i + started;", "return off - i + started + 1;"),
+    ("pending-ended", "started - ended\n", "started - ended + 1\n"),
+    ("pending-mask", "(self.meta[b * 2 + 1] & ((1u64 << i) - 1)) >> off", "(self.meta[b * 2 + 1] & ((1u64 << i) - 1))"),
+    ("pending-upto", "let upto = if inclusive {", "let upto = if !inclusive {"),
+    ("rm-offsets", "for b in (q >> 6) + 1..=((stop - 1) >> 6) {", "for b in (q >> 6) + 1..=(stop >> 6) {"),
+    ("rm-runend", "self.clear_runend(stop - 1);\n        if p == end - 1 {", "if p == end - 1 {"),
+    ("rm-zero", "zero_bits::<1, 0>(&mut self.slots, (stop - 1) * w, w);", ""),
+    ("rm-last", "if p > start {\n                self.set_runend(p - 1);", "if p > start + 1 {\n                self.set_runend(p - 1);"),
+    ("rm-times", "for i in 0..t {\n            self.remove_slot(q, start, end - i, p);", "for i in 0..t {\n            self.remove_slot(q, start, end, p);"),
+    # expansion
+    ("expand-sort", "boxes.sort_unstable_by_key(|b| b.0);", ""),
+    ("expand-phi", "let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));", "let phi = ((bits >> 1) << (age + 1)) | (1 << age);"),
+]
+
+
+def main() -> int:
+    scratch = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.mkdtemp(prefix="memento-mut-"))
+    work, target = scratch / "crate", scratch / "target"
+    source = (ROOT / "src" / "filter.rs").read_text()
+    bad = [name for name, old, _ in MUTANTS if source.count(old) != 1]
+    if bad:
+        print("patterns that do not match exactly once:", bad)
+        return 2
+    survivors = []
+    for name, old, new in MUTANTS:
+        if work.exists():
+            shutil.rmtree(work)
+        shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns("target", ".lake", ".git"))
+        (work / "src" / "filter.rs").write_text(source.replace(old, new))
+        cmd = ["cargo", "test", "--quiet", "--test", "model", "--test", "api", "--test", "lean_conformance",
+               "--target-dir", str(target)]
+        try:
+            caught = subprocess.run(cmd, cwd=work, capture_output=True, timeout=TIMEOUT_SECONDS).returncode != 0
+            how = "caught"
+        except subprocess.TimeoutExpired:
+            caught, how = True, "caught (hang)"
+            subprocess.run(["pkill", "-f", str(target / "debug" / "deps")])
+        print(f"{name:18} {how if caught else 'SURVIVED'}", flush=True)
+        if not caught:
+            survivors.append(name)
+    print(f"{len(MUTANTS) - len(survivors)}/{len(MUTANTS)} mutants caught; survivors: {survivors}")
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
