@@ -1,5 +1,7 @@
 # memento-filter
 
+[![crates.io](https://img.shields.io/crates/v/memento-filter.svg)](https://crates.io/crates/memento-filter)
+[![docs.rs](https://docs.rs/memento-filter/badge.svg)](https://docs.rs/memento-filter)
 [![CI](https://github.com/MnO2/memento-filter/actions/workflows/ci.yml/badge.svg)](https://github.com/MnO2/memento-filter/actions/workflows/ci.yml)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 ![MSRV 1.82](https://img.shields.io/badge/rustc-1.82%2B-orange)
@@ -66,11 +68,15 @@ fn main() -> Result<(), Error> {
 
 ## Using it
 
-The crate is not on crates.io yet. Depend on the repository:
+```bash
+cargo add memento-filter
+```
+
+or, in `Cargo.toml`:
 
 ```toml
 [dependencies]
-memento-filter = { git = "https://github.com/MnO2/memento-filter" }
+memento-filter = "0.1"
 ```
 
 It needs Rust 1.82 or newer and nothing else.
@@ -90,8 +96,8 @@ The API is one type, [`MementoFilter`](src/filter.rs), and its
 | `expand()` | doubles the table; `insert` does this on its own by default |
 | `len()`, `capacity()`, `load_factor()`, `memory_usage()`, … | statistics |
 
-`cargo doc --open` has the full documentation. Three runnable examples show
-the API in use:
+The full API documentation is on [docs.rs](https://docs.rs/memento-filter).
+Three runnable examples in the repository show the API in use:
 
 ```bash
 cargo run --example basic                  # a tour of the API

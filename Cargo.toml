@@ -6,6 +6,7 @@ rust-version = "1.82"
 description = "Memento filter: a dynamic, expandable range filter (SIGMOD 2025), with a Lean 4 verified reference model"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MnO2/memento-filter"
+documentation = "https://docs.rs/memento-filter"
 readme = "README.md"
 keywords = ["filter", "range-filter", "quotient-filter", "memento", "amq"]
 categories = ["data-structures", "algorithms"]

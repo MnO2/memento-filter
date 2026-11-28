@@ -6,7 +6,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## 0.1.0 - 2026-11-28
 
-First public version.
+First public version, published on crates.io.
 
 ### Added
 

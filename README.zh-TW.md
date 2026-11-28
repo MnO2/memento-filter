@@ -1,5 +1,7 @@
 # memento-filter
 
+[![crates.io](https://img.shields.io/crates/v/memento-filter.svg)](https://crates.io/crates/memento-filter)
+[![docs.rs](https://docs.rs/memento-filter/badge.svg)](https://docs.rs/memento-filter)
 [![CI](https://github.com/MnO2/memento-filter/actions/workflows/ci.yml/badge.svg)](https://github.com/MnO2/memento-filter/actions/workflows/ci.yml)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 ![MSRV 1.82](https://img.shields.io/badge/rustc-1.82%2B-orange)
@@ -40,11 +42,15 @@ fn main() -> Result<(), Error> {
 
 ## 使用方式
 
-這個 crate 還沒有發布到 crates.io，請直接相依這個 repository：
+```bash
+cargo add memento-filter
+```
+
+或是在 `Cargo.toml` 裡加上：
 
 ```toml
 [dependencies]
-memento-filter = { git = "https://github.com/MnO2/memento-filter" }
+memento-filter = "0.1"
 ```
 
 需要 Rust 1.82 以上，沒有其他相依。
@@ -63,7 +69,7 @@ API 只有一個型別 [`MementoFilter`](src/filter.rs) 與它的 [`Builder`](sr
 | `expand()` | 把表加倍；預設情況下 `insert` 會自動呼叫 |
 | `len()`、`capacity()`、`load_factor()`、`memory_usage()` 等 | 統計資訊 |
 
-完整文件請用 `cargo doc --open`。另有三個可以直接執行的範例：
+完整的 API 文件在 [docs.rs](https://docs.rs/memento-filter)。repository 裡另有三個可以直接執行的範例：
 
 ```bash
 cargo run --example basic                  # API 導覽
