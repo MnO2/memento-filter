@@ -158,3 +158,7 @@ python3 scripts/mutation-test.py                                            # mu
 - Navid Eslami, Niv Dayan. *Memento Filter: A Fast, Dynamic, and Robust Range Filter.* SIGMOD 2025. [arXiv:2408.05625](https://arxiv.org/abs/2408.05625)
 - Pandey et al. *A General-Purpose Counting Filter: Making Every Bit Count.* SIGMOD 2017（RSQF）
 - Dayan et al. *InfiniFilter: Expanding Filters to Infinity and Beyond.* SIGMOD 2023
+
+## 授權
+
+可任選 [MIT](LICENSE-MIT) 或 [Apache License 2.0](LICENSE-APACHE) 其中一種授權使用。
