@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
+follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## 0.1.0 - 2026-11-28
+
+First public version.
+
+### Added
+
+- `MementoFilter`: a dynamic range filter over `u64` keys with point queries,
+  inclusive range queries, inserts, deletes and expansion by doubling.
+- `Builder` for the table size, fingerprint and memento widths, hash seed,
+  automatic expansion and its load factor, and the cap on probes per query.
+- A Lean 4 model of the data structure (`lean/`) with proofs that queries have
+  no false negatives, that every positive answer is a hash collision, and that
+  the slot encoding is decoded correctly.
+- Tests that tie the implementation to that model: golden vectors produced by
+  the Lean executable, a live differential test against it, and a randomized
+  comparison with an independent reference model written in Rust.
+- A mutation-testing script for the filter's update and query paths.
+- A benchmark, a script that runs it side by side with the authors' C
+  implementation, and the measured results (`docs/benchmarks.md`).
+
+### Not included
+
+- The secondary filter chain the paper uses to grow past the point where the
+  oldest entries run out of fingerprint bits.
+- Serialization, bulk loading, merging and iteration over stored keys.

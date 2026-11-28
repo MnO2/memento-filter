@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Mutation test for src/filter.rs.
+"""Mutation test for the filter (src/filter.rs and src/filter/).
 
-Applies hand-picked single-line bugs to a scratch copy of the crate, one at a
-time, and checks that the test suite fails for each. A mutant that makes the
-tests hang counts as caught. Usage:
+Applies hand-picked bugs to a scratch copy of the crate, one at a time, and
+checks that the test suite fails for each. A mutant that makes the tests hang
+counts as caught. Takes a few minutes. Usage:
 
     python3 scripts/mutation-test.py [scratch-dir]
 
 `cargo fmt` must have been run first: the patterns match formatted source.
+Every pattern must occur exactly once in the sources, so a refactoring that
+moves or rewrites a mutated line makes this script fail loudly rather than
+silently test nothing.
 """
 import pathlib
 import shutil
@@ -73,8 +76,15 @@ MUTANTS = [
 def main() -> int:
     scratch = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.mkdtemp(prefix="memento-mut-"))
     work, target = scratch / "crate", scratch / "target"
-    source = (ROOT / "src" / "filter.rs").read_text()
-    bad = [name for name, old, _ in MUTANTS if source.count(old) != 1]
+    sources = {path: path.read_text() for path in sorted((ROOT / "src").rglob("*.rs"))}
+    # Where each pattern lives; it must occur exactly once across all files.
+    homes, bad = {}, []
+    for name, old, _ in MUTANTS:
+        hits = [path for path, text in sources.items() for _ in range(text.count(old))]
+        if len(hits) == 1:
+            homes[name] = hits[0]
+        else:
+            bad.append(name)
     if bad:
         print("patterns that do not match exactly once:", bad)
         return 2
@@ -83,7 +93,8 @@ def main() -> int:
         if work.exists():
             shutil.rmtree(work)
         shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns("target", ".lake", ".git"))
-        (work / "src" / "filter.rs").write_text(source.replace(old, new))
+        home = homes[name]
+        (work / home.relative_to(ROOT)).write_text(sources[home].replace(old, new))
         cmd = ["cargo", "test", "--quiet", "--test", "model", "--test", "api", "--test", "lean_conformance",
                "--target-dir", str(target)]
         try:

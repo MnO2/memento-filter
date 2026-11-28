@@ -1,12 +1,17 @@
 /*
  * The reference side of the comparison: drives the authors' C implementation
  * of Memento filter (https://github.com/n3slami/Memento_Filter) through the
- * same protocol as `examples/compare.rs`. Built and run by
- * `scripts/bench-reference.sh`; see `compare.rs` for the protocol.
+ * same protocol as `benches/throughput.rs`, on the same keys and queries.
+ * Built and run by `scripts/bench-reference.sh`; the protocol is described at
+ * the top of `benches/throughput.rs`.
  *
- *     reference_bench <log2 slots> <sparse|dense> <keys> [extra fingerprint bits]
+ *     driver <log2 slots> <sparse|dense> <keys> [extra fingerprint bits]
  *
- * This file only calls the reference's public API; it contains none of its code.
+ * `keys` is the number of keys the Rust side needed to reach 90% load, so
+ * both sides store exactly the same keys.
+ *
+ * This file only calls the reference's public API; it contains none of its
+ * code and is licensed like the rest of this repository.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -25,10 +30,13 @@ static uint64_t rng_next(uint64_t *state) {
     return z ^ (z >> 31);
 }
 
-static uint64_t sparse_key(uint64_t *rng) { return rng_next(rng) >> 1; }
+static uint64_t sparse_key(uint64_t *rng, uint64_t q) {
+    (void)q;
+    return rng_next(rng) >> 1;
+}
 
-static uint64_t dense_key(uint64_t *rng) {
-    uint64_t partition = rng_next(rng) % (1ULL << 22);
+static uint64_t dense_key(uint64_t *rng, uint64_t q) {
+    uint64_t partition = rng_next(rng) % (1ULL << (q - 4));
     uint64_t low = rng_next(rng) & 1023;
     return (((partition * 0x9E3779B97F4A7C15ULL) >> 12) << 10) | low;
 }
@@ -77,7 +85,7 @@ static inline int may_contain_range(uint64_t lo, uint64_t hi) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: reference_bench <log2 slots> <sparse|dense> <keys> [extra fp bits]\n");
+        fprintf(stderr, "usage: driver <log2 slots> <sparse|dense> <keys> [extra fp bits]\n");
         return 2;
     }
     uint64_t q = strtoull(argv[1], NULL, 10);
@@ -85,7 +93,7 @@ int main(int argc, char **argv) {
     uint64_t n = strtoull(argv[3], NULL, 10);
     uint64_t extra = argc > 4 ? strtoull(argv[4], NULL, 10) : 0;
     uint64_t f = 10 + extra;
-    uint64_t (*key)(uint64_t *);
+    uint64_t (*key)(uint64_t *, uint64_t);
     if (strcmp(workload, "sparse") == 0) {
         R = 5;
         key = sparse_key;
@@ -108,7 +116,7 @@ int main(int argc, char **argv) {
     uint64_t rng = q * 77 + R;
     uint64_t *keys = malloc(n * sizeof(uint64_t));
     for (uint64_t i = 0; i < n; i++)
-        keys[i] = key(&rng);
+        keys[i] = key(&rng, q);
     uint64_t failed = 0;
     double start = now_ns();
     for (uint64_t i = 0; i < n; i++)

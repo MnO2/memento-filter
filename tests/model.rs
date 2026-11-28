@@ -270,7 +270,7 @@ impl Harness {
         // Drain completely: the table must return to all zeros.
         while !self.live.is_empty() {
             self.remove_live();
-            if self.live.len().is_multiple_of(check_every.max(7)) {
+            if self.live.len() % check_every.max(7) == 0 {
                 self.check_state();
             }
         }

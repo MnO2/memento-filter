@@ -264,6 +264,13 @@ fn false_positive_rate_matches_theory() {
 }
 
 #[test]
+fn filter_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<MementoFilter>();
+    assert_send_sync::<Error>();
+}
+
+#[test]
 fn clone_is_independent() {
     let mut a = MementoFilter::new(100, 12, 6).unwrap();
     a.insert(5).unwrap();

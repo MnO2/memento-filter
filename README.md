@@ -1,164 +1,309 @@
 # memento-filter
 
-Memento filter（Eslami & Dayan, SIGMOD 2025）的 Rust 實作：一個可動態更新、可擴張的 **range filter**，附 Lean 4 驗證過的參考模型。
+[![CI](https://github.com/MnO2/memento-filter/actions/workflows/ci.yml/badge.svg)](https://github.com/MnO2/memento-filter/actions/workflows/ci.yml)
+![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
+![MSRV 1.82](https://img.shields.io/badge/rustc-1.82%2B-orange)
 
-一般 filter 回答「這個 key 在不在」；range filter 回答「`[lo, hi]` 這段區間裡有沒有任何 key」，用來在走索引或讀磁碟之前擋掉結果為空的 range query。
+**English** | [繁體中文](README.zh-TW.md)
 
-- 零相依、純 safe Rust（唯一的 `unsafe` 是 x86-64 開啟 BMI2 時的一行 `pdep`）
-- 支援 insert / remove / point query / range query / 擴張（doubling）
-- 沒有 false negative；false positive 只來自 prefix 雜湊相撞，與 key 或查詢的分佈無關
-- Lean 4 模型證明上述性質，Rust 實作以差分測試逐 bit 對齊該模型
+A Rust implementation of the **Memento filter** (Eslami and Dayan, SIGMOD
+2025): a *range filter* that supports inserts, deletes and growth, together
+with a Lean 4 model of the data structure whose correctness is machine-checked.
+
+An ordinary filter answers "is this key present?". A range filter answers "is
+there any key in `[lo, hi]`?", which is what a storage engine needs to skip a
+sorted run or a disk read for a range scan that would come back empty.
+
+- **Dynamic.** Insert, remove, point query, range query, and expansion by
+  doubling, all on the same structure.
+- **Robust.** No false negatives. A false positive requires a hash collision
+  between key *prefixes*, so the false positive rate does not depend on how
+  keys or queries are distributed.
+- **Fast.** With one key per partition and a table that fits in cache,
+  queries take 10 to 40 ns and inserts under 50 ns. Next to the authors' C
+  implementation at equal memory, inserts, negative queries and removes are
+  1.1 to 4 times as fast and positive queries level or faster, while the
+  authors' implementation has half the false positive rate
+  ([benchmarks](#performance)).
+- **Checked.** A Lean 4 model with proofs of the properties above; the Rust
+  code is tested to match that model bit for bit ([verification](#verification)).
+- **Small.** No dependencies, and no `unsafe` code apart from one `pdep`
+  intrinsic call on x86-64 with BMI2.
 
 ```rust
-use memento_filter::MementoFilter;
+use memento_filter::{Error, MementoFilter};
 
-// 約 1000 個 key、12-bit fingerprint、8-bit memento
-// （長度 ≤ 256 的區間最多碰到兩個 partition）
-let mut filter = MementoFilter::new(1000, 12, 8)?;
-filter.insert(0x3A)?;
-filter.insert(0x3C)?;
+fn main() -> Result<(), Error> {
+    // About 1000 keys, 12-bit fingerprints, 8-bit mementos: a range of up to
+    // 256 keys touches at most two partitions.
+    let mut filter = MementoFilter::new(1000, 12, 8)?;
+    filter.insert(0x3A)?;
+    filter.insert(0x3C)?;
 
-assert!(filter.may_contain(0x3A));
-assert!(filter.may_contain_range(0x3B, 0x3D));   // 0x3C 落在區間內
-assert!(!filter.may_contain_range(0x35, 0x39));  // 同一個 partition，但沒有 key
+    assert!(filter.may_contain(0x3A));
+    assert!(filter.may_contain_range(0x3B, 0x3D)); // 0x3C is in the range
+    assert!(!filter.may_contain_range(0x35, 0x39)); // same partition, but no key
 
-assert!(filter.remove(0x3C));
-assert!(!filter.may_contain_range(0x3B, 0x3D));
+    assert!(filter.remove(0x3C));
+    assert!(!filter.may_contain_range(0x3B, 0x3D));
+    Ok(())
+}
 ```
 
-## 參數怎麼選
+## Contents
 
-| 參數 | 意義 | 建議 |
+- [Using it](#using-it)
+- [Choosing the parameters](#choosing-the-parameters)
+- [Behaviour worth knowing](#behaviour-worth-knowing)
+- [How it works](#how-it-works)
+- [Performance](#performance)
+- [Verification](#verification)
+- [Repository layout](#repository-layout)
+- [Development](#development)
+- [Limitations](#limitations)
+- [References](#references)
+- [License](#license)
+
+## Using it
+
+The crate is not on crates.io yet. Depend on the repository:
+
+```toml
+[dependencies]
+memento-filter = { git = "https://github.com/MnO2/memento-filter" }
+```
+
+It needs Rust 1.82 or newer and nothing else.
+
+The API is one type, [`MementoFilter`](src/filter.rs), and its
+[`Builder`](src/filter/builder.rs):
+
+| method | |
+| --- | --- |
+| `MementoFilter::new(capacity, fingerprint_bits, memento_bits)` | a filter with default settings |
+| `MementoFilter::builder()` | all settings: table size, seed, automatic expansion, load factor, probe cap |
+| `insert(key)` | adds a key; duplicates are counted |
+| `remove(key)` | removes one occurrence of a key that is present |
+| `may_contain(key)` | point query |
+| `may_contain_range(lo, hi)` | inclusive range query |
+| `may_contain_in(range)` | the same for any Rust range, e.g. `10..20` or `..=99` |
+| `expand()` | doubles the table; `insert` does this on its own by default |
+| `len()`, `capacity()`, `load_factor()`, `memory_usage()`, … | statistics |
+
+`cargo doc --open` has the full documentation. Three runnable examples show
+the API in use:
+
+```bash
+cargo run --example basic                  # a tour of the API
+cargo run --release --example range_scan   # skipping sorted runs in a range scan
+cargo run --release --example growth       # automatic expansion and its limit
+```
+
+`range_scan` simulates what the filter is for: 200 000 short scans over eight
+sorted runs, with one filter per run.
+
+```text
+200000 scans over 8 runs of 200000 keys
+  without filters: 1600000 run reads
+  with filters:    50494 run reads (50356 needed, 138 wasted), 96.8% of the reads avoided
+  false positives: 0.0089% of the empty lookups
+  filter memory:   31.1 bits per key
+```
+
+## Choosing the parameters
+
+| parameter | meaning | how to choose |
 | --- | --- | --- |
-| `memento_bits` (`r`) | key 的低 `r` bit 原樣存下來；高位是 prefix | 取 `2^r ≥` 最長的常見查詢區間，這樣一次查詢最多 probe 兩個 partition |
-| `fingerprint_bits` (`f`) | 新 entry 的 fingerprint 長度 | 每次 probe 的 false positive 機率約 `load / 2^f` |
-| `capacity` | 預期 key 數 | 超過後會自動擴張（可用 `auto_expand(false)` 關掉） |
+| `memento_bits` (`r`) | The low `r` bits of a key are stored as they are; the remaining high bits, the *prefix*, are hashed. | So that `2^r` is at least the length of the ranges you usually query. Such a range costs at most two probes. |
+| `fingerprint_bits` (`f`) | Fingerprint length of a new entry. | Each probe is a false positive with probability at most about `load / 2^f`. |
+| `capacity` | Expected number of keys. | The table doubles on its own beyond that, unless `auto_expand(false)`. |
 
-每個 slot 佔 `f + 1 + r` bit，另加每 slot 2.25 bit 的 metadata。稀疏資料（每個 partition 一個 key）在 90% 負載下約是 `(f + r + 3.25) / 0.9` bits/key；同一 partition 的 key 越多，每個 key 越接近只花 `r` bit。
+A slot takes `f + r + 1` bits, plus 2.25 bits of metadata. With one key per
+partition that is `(f + r + 3.25) / 0.9` bits per key at 90% load, about 20
+bits for `f = 10, r = 5`. Keys that share a partition share its fingerprint,
+and for well-filled partitions the cost approaches `r` bits per key.
+[docs/design.md](docs/design.md#space) has the arithmetic.
 
-其他行為：
+## Behaviour worth knowing
 
-- **重複 key 會計數**：插入兩次就要刪除兩次。
-- **只刪除確實存在的 key**。和所有 fingerprint filter 一樣，刪除不存在的 key 可能刪到相撞的 entry，造成之後的 false negative。
-- **超長區間**：碰到超過 `max_range_probes`（預設 256）個 partition 的查詢不逐一 probe，filter 非空時直接回答 `true`。
-- **擴張上限**：entry 每經歷一次擴張會少一個 fingerprint bit，新 entry 則拿到完整長度（InfiniFilter 的做法）。當最老的 entry 沒有 bit 可讓時 `expand()` 回傳 `FingerprintExhausted`，也就是 filter 相對於最老的 entry 最多長大 `2^f` 倍。論文用來突破這個上限的 secondary filter chain 沒有實作。
+- **Duplicates are counted.** A key inserted twice has to be removed twice.
+- **Remove only keys that are present.** As with every fingerprint-based
+  filter, removing a key that was never inserted can remove a colliding entry
+  instead and cause false negatives for the key it stood for.
+- **Very long ranges are answered conservatively.** A query spanning more than
+  `max_range_probes` partitions (256 by default) is not probed partition by
+  partition: the filter answers `true` unless it is empty.
+- **Growth is bounded.** Each doubling takes one fingerprint bit from the
+  entries already stored, and new entries get full-length fingerprints. Once
+  the oldest entry has no bit left, `expand()` returns
+  `Error::FingerprintExhausted`: a filter grows by at most a factor of `2^f`
+  relative to its oldest entry. Inserts keep working until the table is full.
+- **Keys are `u64`.** Longer or variable-length keys have to be mapped to 64
+  bits in an order-preserving way first.
+- **Thread safety.** Queries take `&self` and updates `&mut self`. The filter
+  is `Send + Sync` and does no locking of its own.
 
-## 資料結構
+## How it works
 
-底層是 Rank-and-Select Quotient Filter，不 wrap-around（表尾多留一段 slot）。prefix 的雜湊低 `Q` bit 是 quotient，接著 `f` bit 是 fingerprint。
+Each key is split into a *prefix* (high bits) and a *memento* (low `r` bits).
+Keys with the same prefix form a partition. The prefix is hashed to a position
+and a fingerprint in a rank-and-select quotient filter, and all mementos of
+the partition are stored together at that position, next to the fingerprint,
+in what the paper calls a *keepsake box*.
 
-每個 slot 高 `f + 1` bit 是 fingerprint field、低 `r` bit 是 memento。field 的格式是 `(bits << 1 | 1) << age`，`age` 是該 entry 經歷過的擴張次數，所以 field 永遠不為零；field 為零的 slot 表示「這是前一個 box 的延續」。
-
-fingerprint 相同的 key 共用一個 keepsake box，memento 由小到大 `m_1 ≤ … ≤ m_k`：
-
-| 情況 | slot 內容 |
-| --- | --- |
-| `k = 1` | `[phi ∣ m_1]` |
-| `k = 2` 且 `m_1 < m_2` | `[phi ∣ m_1] [0 ∣ m_2]` |
-| 其他 | `[phi ∣ m_k] [0 ∣ m_1]`，後面接 tail |
-
-tail 是連續跨 slot 緊密排列的 `r`-bit cell：先是個數 `k - 2`（以 `2^r - 1` 為底，cell 值等於 `2^r - 1` 表示「加上它並繼續」），再來是 `m_2 … m_{k-1}`。最小、最大值放在前兩個 slot，所以跨 partition 的查詢只看這兩個值就能回答；只有落在單一 partition 內的查詢才需要對 tail 做二分搜尋。
-
-同一個 run 內的 box 依 field 排序，沒用到的 slot 與 tail 尾端的 bit 一律為零。因此整張表是「儲存內容的 multiset」的函數，和插入、刪除的順序無關。這個性質讓實作可以和模型逐 bit 比對。
-
-與作者參考實作的關係：slot 編碼是自己設計的，兩者的表不相容；沒有使用參考實作的程式碼（它是 GPL-3.0，只在跑比較時下載編譯）。找空 slot 用的 popcount 下界是 counting quotient filter 的技巧。
-
-## Lean 驗證了什麼
-
-`lean/` 是一個不依賴 Mathlib 的 Lean 4 專案，沒有 `sorry`，所有定理只用到 Lean 的三個標準公理。雜湊函數在證明中是任意函數。
-
-| 定理 | 內容 |
-| --- | --- |
-| `rangeWith_probe_iff` | range query 回答 `true` ⟺ 存在某個 entry 覆蓋區間內的某個 key（區間切成 prefix 的方式正確） |
-| `Tracks.insert`、`Tracks.remove` | 插入、刪除後，每個存活的 key 仍有一個專屬的 entry 覆蓋它；刪除必須挑 fingerprint 最長的相符 entry |
-| `parseRun_encode` | box 的 slot 編碼（含跨 slot 的 tail 與個數編碼）可以被唯一解回 |
-| `Box.query_eq` | 「先看 min/max、再在 tail 找第一個 ≥ lo 的值」和逐一檢查所有 memento 等價 |
-| `layout_run` | 用 rank / select 從 occupied、run-end 兩張 bitmap 找到的 run，就是當初排進去的那個 run |
-| `match_iff` | quotient 相同且變長 fingerprint field 相符 ⟺ 雜湊值在 entry 記得的那 `n` 個 bit 上一致 |
-| `physProbe_table`、`query_iff` | 從 canonical table 做查詢（rank/select → 解析 box → 比對 field → 查 box）等於抽象模型的答案 |
-| `filter_no_false_negatives` | 任意順序的插入、刪除（存在的 key）、擴張之後，含有已存 key 的區間一定回答 `true` |
-| `filter_positive_is_collision` | 回答 `true` 時，區間內必有某個 key 與某個已存 key 的 memento 相同、且 prefix 雜湊至少在 quotient 那幾個 bit 上相同 |
-
-```bash
-./scripts/check-lean.sh
+```text
+key 0x3A = 0011 1010      prefix 0011 -> hash -> slot, fingerprint
+                          memento 1010 -> stored next to the fingerprint
 ```
 
-這個腳本會重建專案、檢查沒有 `sorry`，並印出各定理依賴的公理。
+A range query hashes the prefixes it touches, at most two when the range is
+no longer than a partition, and compares the stored mementos with the range.
+Since only prefixes are hashed, order within a partition is preserved, and
+the only source of error is two prefixes with colliding hashes.
 
-### Rust 和 Lean 之間怎麼連起來
+[docs/design.md](docs/design.md) describes the table layout, the slot encoding
+with variable-length fingerprints, each operation, and the implementation
+techniques that matter for speed.
 
-Lean 證明的對象是 **Lean 模型**，不是 Rust 原始碼。Rust 為了效能使用 word-level 位元運算、block offset、就地搬移，這些沒有被抽進 Lean。兩者之間靠測試連結（和 AWS Cedar 相同的做法）：
+## Performance
 
-1. **對 Lean 可執行模型的差分測試**（`tests/lean_conformance.rs`）。Lean 模型編成執行檔 `memento-model`，吃一份操作腳本，印出每個查詢的答案與整張 canonical table。Rust 重放同一份腳本，輸出必須逐行相同，包括每個 slot 的值。`tests/lean_vectors/` 存了 16 份腳本與 Lean 的輸出，`cargo test` 不需要 Lean 就會檢查；裝了 Lean 時還會現場產生新腳本來比。
-2. **對獨立 Rust 參考模型的隨機測試**（`tests/model.rs`）。參考模型和 Lean 模型同構、刻意寫得很笨，每個操作之後比對整張表與查詢答案（包含哪些查詢是 false positive）。涵蓋 `r` 從 1 到 62、64-bit slot、超過 65535 個 slot 的單一 box 等邊界。
-3. **Mutation testing**（`scripts/mutation-test.py`）：對實作逐一注入 37 個錯誤（offset 更新、tail 位移、刪除選擇、擴張排序……），上述測試全部抓到。
+Nanoseconds per operation, written as `this crate / the authors' C
+implementation`: Apple M4 Pro, one thread, tables 90% full, the same keys and
+queries for both, the same amount of memory for both. `sparse` has one key per
+partition, `dense` about 26.
 
-沒有被涵蓋的部分：
+| slots | workload | insert | point hit | point miss | range hit | range miss | remove |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2¹⁶ | sparse | 44 / 49 | 22 / 26 | 10 / 20 | 31 / 33 | 11 / 18 | 93 / 166 |
+| 2¹⁶ | dense | 119 / 137 | 48 / 47 | 2.3 / 4.9 | 42 / 38 | 2.9 / 5.7 | 222 / 531 |
+| 2²⁰ | sparse | 49 / 56 | 31 / 33 | 18 / 29 | 41 / 42 | 18 / 29 | 96 / 197 |
+| 2²⁰ | dense | 136 / 154 | 56 / 63 | 4.0 / 6.9 | 51 / 51 | 4.3 / 8.1 | 248 / 612 |
+| 2²⁴ | sparse | 90 / 111 | 60 / 64 | 30 / 54 | 69 / 86 | 34 / 56 | 197 / 517 |
+| 2²⁴ | dense | 208 / 254 | 106 / 180 | 7.9 / 20 | 90 / 132 | 8.4 / 24 | 462 / 1767 |
+| 2²⁶ | sparse | 108 / 125 | 77 / 72 | 48 / 60 | 92 / 97 | 47 / 62 | 247 / 621 |
+| 2²⁶ | dense | 232 / 276 | 135 / 207 | 9.7 / 25 | 118 / 150 | 11 / 30 | 557 / 2218 |
 
-- Rust 程式碼本身沒有形式化證明。「Rust 維護的表等於 canonical table」是測試出來的，不是證出來的。
-- false positive **機率**沒有形式化，只證了「false positive 必為雜湊相撞」這個結構性質；機率由 `tests/api.rs` 的統計測試檢查。
-- 表滿時回傳 `Error::Full` 且內容不變，這是測試檢查的；Lean 模型的表沒有大小上限。
+- **Inserts** are 1.1 to 1.25 times as fast in this crate, **negative
+  queries** 1.1 to 2.8 times, and **removes** 1.8 to 4 times.
+- **Positive queries** are a tie in cache and with one key per partition
+  (from 9% slower to 25% faster); for large tables with many keys per
+  partition this crate is 1.3 to 1.7 times as fast.
+- **The authors' implementation has half the false positive rate at the same
+  memory.** This crate spends one bit per slot on a marker for variable-length
+  fingerprints, which the reference spends on the fingerprint itself. At equal
+  fingerprint length the rates are equal and this crate's tables are 5 to 7%
+  larger.
+- Tables of 2²⁴ slots and more do not fit in cache, and their times are
+  mostly memory latency.
 
-## 效能
+These numbers come from one ARM machine that was not idle, and the reference,
+which is written for x86-64, was patched to compile there.
+[docs/benchmarks.md](docs/benchmarks.md) has the method, the results for both
+pairings (equal memory and equal fingerprint length), the caveats, and the
+commands to reproduce them.
 
-Apple M4 Pro、單執行緒、90% slot 負載，單位 ns/op。每一格是「本實作 / 作者的 C 實作」，兩邊在同一台機器上跑同一組 key 與同一組查詢。`sparse` 是每個 partition 一個 key（`r = 5, f = 10`），`dense` 是每個 partition 多個 key（`r = 10, f = 10`）。range 查詢長度為半個 partition，`range miss` 是落在單一 partition 內的空查詢。
+## Verification
 
-| slots | workload | insert | point hit | point miss | range hit | range miss | remove | bits/key |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2¹⁶ | sparse | 42 / 46 | 23 / 27 | 14 / 17 | 34 / 32 | 14 / 23 | 90 / 163 | 21.1 / 19.8 |
-| 2²⁰ | sparse | 47 / 51 | 30 / 33 | 18 / 28 | 41 / 41 | 18 / 29 | 91 / 188 | 20.5 / 19.2 |
-| 2²⁰ | dense | 56 / 58 | 34 / 37 | 19 / 28 | 45 / 45 | 19 / 29 | 104 / 307 | 26.1 / 24.8 |
-| 2²⁴ | sparse | 71 / 82 | 42 / 51 | 25 / 43 | 55 / 66 | 28 / 45 | 165 / 466 | 20.3 / 19.1 |
-| 2²⁴ | dense | 129 / 151 | 69 / 82 | 16 / 25 | 69 / 78 | 16 / 27 | 292 / 968 | 22.4 / 21.3 |
-| 2²⁶ | sparse | 98 / 116 | 59 / 69 | 37 / 57 | 80 / 91 | 39 / 59 | 212 / 588 | 20.3 / 19.1 |
-| 2²⁶ | dense | 218 / 273 | 113 / 239 | 9 / 27 | 107 / 179 | 10 / 30 | 481 / 5604 | 14.2 / 13.6 |
+The directory [`lean/`](lean) is a Lean 4 development (no Mathlib, no `sorry`,
+standard axioms only) that models the filter down to the bits in its slots
+and proves, for an arbitrary hash function:
 
-`insert` 是從空表填到 90% 的平均，`remove` 是在 90% 負載下刪除。這是單次量測，重跑會有幾 ns 的波動。
+- **No false negatives.** After any sequence of inserts, removals of present
+  keys and expansions, a range that contains a stored key is reported.
+- **False positives are hash collisions.** If a range is reported, some key in
+  it has the same memento as a stored key and a prefix hash that agrees with
+  that key's on at least the quotient bits.
+- **The encoding round-trips.** Keepsake boxes are parsed back exactly as they
+  were written, and rank/select over the two metadata bitmaps finds the run
+  that was laid out.
 
-怎麼讀這張表：
+The proofs are about the Lean model, not about the Rust source. The two are
+connected by tests, the approach used for AWS Cedar:
 
-- **本實作在 miss 查詢、刪除與大表上較快**；cache 內的 hit 查詢兩邊大致持平，insert 持平到快兩成。
-- **空間參考實作小 5–6%**。本實作每個 slot 多一個 marker bit（支援變長 fingerprint 所需），block offset 用 16 bit 而非 8 bit。
-- **false positive rate 相同**（例如 2²⁴ sparse 的 range 查詢：0.0237% 對 0.0242%），因為兩邊的 fingerprint 都是 10 bit。
-- **這是 ARM 上的比較**。參考實作原本只支援 x86（inline assembly），這裡把它的 `popcnt`、`bsr` 等 5 處輔助函式換成等價的 compiler builtin（`scripts/reference_portable.py`），演算法沒有動；ARM 沒有 `pdep`，所以它的 `select` 走自己的查表 fallback，本實作在 ARM 上也是用查表的 broadword select。x86 加 BMI2 時兩邊都會改用 `pdep`，相對快慢沒有量測過。
-- 2²⁴ 以上的表超出快取，時間主要花在記憶體存取；本實作在大表時會讓 metadata 與 slot 的兩次 cache miss 重疊。
+1. The model is compiled to an executable. Scripts of operations are run
+   through it and replayed on the Rust filter; answers and every slot of the
+   table must be identical. Sixteen such scripts are checked in and run by
+   `cargo test`; CI also generates fresh ones.
+2. An independent, deliberately naive model written in Rust is compared with
+   the filter after every operation of long random workloads.
+3. A mutation test injects 37 bugs into the filter, one at a time; the tests
+   catch all of them.
 
-重現這張表（會下載第三方程式碼，見腳本開頭的說明）：
+[docs/verification.md](docs/verification.md) lists the theorems, the
+assumptions, and what is not covered. The main gaps: the Rust code itself is
+not proved, and the false positive *probability* is tested statistically, not
+formalized.
 
-```bash
-./scripts/bench-reference.sh 16 20 24 26
+## Repository layout
+
+```text
+src/
+  lib.rs              crate documentation and exports
+  filter.rs           the MementoFilter type and the table layout
+  filter/             layout (rank/select), boxes (encoding), query, insert,
+                      remove, expand, builder, inspect
+  bits.rs             bit-field access, bit-range moves, select
+  hash.rs, error.rs
+examples/             basic, range_scan, growth
+benches/
+  throughput.rs       the benchmark
+  reference/          driver for the authors' C implementation
+tests/
+  api.rs              behaviour of the public API
+  model.rs            randomized comparison with the reference model
+  lean_conformance.rs comparison with the Lean model
+  common/             the reference model, written in Rust
+  lean_vectors/       scripts and the Lean model's output for them
+lean/                 the Lean 4 model and proofs
+docs/                 design.md, verification.md, benchmarks.md
+scripts/              check-lean.sh, mutation-test.py, bench-reference.sh,
+                      bench-report.py
 ```
 
-只量本實作：
+## Development
 
 ```bash
-cargo run --release --example bench -- 16 20 24
+cargo test                                    # everything that needs no Lean
+cargo clippy --all-targets -- -D warnings
+cargo bench --bench throughput                # this crate's numbers
+./scripts/check-lean.sh                       # build the proofs, audit axioms
+python3 scripts/mutation-test.py              # a few minutes
+./scripts/bench-reference.sh 20 24            # against the authors' code
 ```
 
-## 開發
+`check-lean.sh` needs [elan](https://github.com/leanprover/elan).
+`bench-reference.sh` downloads and compiles the authors' implementation; see
+the top of the script. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
 
-```bash
-cargo test                      # 單元、模型比對、API、Lean golden vectors
-cd lean && lake build           # 建 Lean 專案與 memento-model 執行檔
-cargo test --test lean_conformance -- --ignored regenerate_golden_vectors   # 重新產生 golden vectors
-MEMENTO_FUZZ_ROUNDS=40 cargo test --test lean_conformance live              # 加長現場差分測試
-python3 scripts/mutation-test.py                                            # mutation testing（約 3 分鐘）
-./scripts/bench-reference.sh                                                # 與作者的 C 實作並排 benchmark（會下載程式碼）
-```
+## Limitations
 
-目錄：
+- No secondary filter chain: growth stops when the oldest entries run out of
+  fingerprint bits (see [above](#behaviour-worth-knowing)).
+- No serialization, bulk loading, merging, or iteration over stored keys.
+- Keys are fixed-length 64-bit integers.
+- The slot encoding is this crate's own, so tables are not interchangeable
+  with the authors' implementation.
 
-- `src/filter.rs`：filter 本體；`src/bits.rs`：位元欄位存取、位元區段搬移、`select`
-- `lean/Memento/`：`Abstract`（抽象模型與不變量）、`Box`（編碼）、`Layout`（rank/select）、`Filter`（canonical table 與端到端定理）
-- `lean/Main.lean`：差分測試用的可執行模型
-- `tests/common/`：Rust 版參考模型
+## References
 
-## 參考
+- Navid Eslami and Niv Dayan. *Memento Filter: A Fast, Dynamic, and Robust
+  Range Filter.* SIGMOD 2025. [arXiv:2408.05625](https://arxiv.org/abs/2408.05625).
+  The authors' implementation: <https://github.com/n3slami/Memento_Filter>.
+- Prashant Pandey, Michael A. Bender, Rob Johnson and Rob Patro. *A
+  General-Purpose Counting Filter: Making Every Bit Count.* SIGMOD 2017.
+- Niv Dayan, Ioana Bercea, Pedro Reviriego and Rasmus Pagh. *InfiniFilter:
+  Expanding Filters to Infinity and Beyond.* SIGMOD 2023.
 
-- Navid Eslami, Niv Dayan. *Memento Filter: A Fast, Dynamic, and Robust Range Filter.* SIGMOD 2025. [arXiv:2408.05625](https://arxiv.org/abs/2408.05625)
-- Pandey et al. *A General-Purpose Counting Filter: Making Every Bit Count.* SIGMOD 2017（RSQF）
-- Dayan et al. *InfiniFilter: Expanding Filters to Infinity and Beyond.* SIGMOD 2023
+This crate is an independent implementation of the paper's idea. It contains
+no code from the authors' implementation, which is licensed under GPL-3.0 and
+is only downloaded, at the user's request, by the comparison benchmark.
 
-## 授權
+## License
 
-可任選 [MIT](LICENSE-MIT) 或 [Apache License 2.0](LICENSE-APACHE) 其中一種授權使用。
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.

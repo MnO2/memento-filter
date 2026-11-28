@@ -10,7 +10,11 @@
 //!   committed under `tests/lean_vectors/`; it needs no Lean toolchain.
 //! * `live_differential_against_lean_model` generates fresh scripts and runs
 //!   the Lean executable; it is skipped (with a note) if the executable has
-//!   not been built. Build it with `cd lean && lake build`.
+//!   not been built. Build it with `cd lean && lake build`. Environment:
+//!   `MEMENTO_FUZZ_ROUNDS` (default 2) and `MEMENTO_FUZZ_SEED` choose how many
+//!   scripts are generated and from which seed, `MEMENTO_LEAN_MODEL` points
+//!   at the executable, and `MEMENTO_REQUIRE_LEAN` turns the skip into a
+//!   failure (used by CI).
 //! * `regenerate_golden_vectors` (ignored by default) rewrites the committed
 //!   vectors.
 
@@ -419,6 +423,10 @@ fn golden_scripts_are_reproducible() {
 #[test]
 fn live_differential_against_lean_model() {
     let Some(model) = lean_model() else {
+        assert!(
+            std::env::var_os("MEMENTO_REQUIRE_LEAN").is_none(),
+            "MEMENTO_REQUIRE_LEAN is set but the Lean model has not been built"
+        );
         eprintln!("skipping: Lean model not built (run `lake build` in lean/)");
         return;
     };

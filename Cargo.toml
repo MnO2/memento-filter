@@ -2,16 +2,20 @@
 name = "memento-filter"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.82"
 description = "Memento filter: a dynamic, expandable range filter (SIGMOD 2025), with a Lean 4 verified reference model"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/MnO2/memento-filter"
+readme = "README.md"
 keywords = ["filter", "range-filter", "quotient-filter", "memento", "amq"]
 categories = ["data-structures", "algorithms"]
-exclude = ["lean/.lake"]
-
-[lib]
-name = "memento_filter"
+exclude = ["/.github", "/lean/.lake"]
 
 [dependencies]
+
+[[bench]]
+name = "throughput"
+harness = false
 
 [profile.release]
 opt-level = 3
@@ -19,5 +23,6 @@ codegen-units = 1
 lto = "thin"
 debug = 1
 
+# The randomized model tests are slow without optimization.
 [profile.test]
 opt-level = 2

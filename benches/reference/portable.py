@@ -7,7 +7,7 @@ instead (which compile to the same instructions on x86 and to native ones
 elsewhere). Nothing else is changed; in particular `select` keeps using the
 reference's own table-based fallback, since there is no `pdep` to replace.
 
-    reference_portable.py <memento.c> <output.c>
+    portable.py <memento.c> <output.c>
 """
 import re
 import sys

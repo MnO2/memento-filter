@@ -185,7 +185,7 @@ impl Model {
                 bits.push((cell >> i) & 1 == 1);
             }
         }
-        while !bits.len().is_multiple_of(w) {
+        while bits.len() % w != 0 {
             bits.push(false);
         }
         for chunk in bits.chunks(w) {
