@@ -103,6 +103,13 @@ impl Harness {
                 // not have changed its contents.
                 self.sync_expansions();
                 assert_eq!(self.filter.len(), before);
+                if self.auto_expand {
+                    assert!(
+                        !self.model.can_expand(),
+                        "{}: Full although the table can expand",
+                        self.label
+                    );
+                }
                 self.check_state();
             }
             Err(e) => panic!("{}: unexpected insert error {e}", self.label),
@@ -384,4 +391,22 @@ fn giant_box_and_big_offsets() {
     }
     h.check_state();
     h.run(2000, 500);
+}
+
+/// Once the entries that blocked expansion are gone, `insert` grows the table again.
+#[test]
+fn auto_expansion_resumes_after_removals() {
+    for seed in 0..20 {
+        let mut h = Harness::new(9000 + seed, 8, 3, 6, Dist::Sparse, true);
+        for _ in 0..2 {
+            for _ in 0..1500 {
+                let k = h.key();
+                h.insert(k);
+            }
+            while !h.live.is_empty() {
+                h.remove_live();
+            }
+            h.check_state();
+        }
+    }
 }

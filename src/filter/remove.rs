@@ -56,7 +56,12 @@ impl MementoFilter {
     /// `[start, end)` of quotient `q`.
     fn box_remove(&mut self, q: usize, start: usize, end: usize, bx: &BoxInfo, m: u64) {
         match bx.kind {
-            Kind::Single => self.close_gap(q, start, end, bx.pos, 1),
+            Kind::Single => {
+                if bx.phi.trailing_zeros() >= self.f {
+                    self.exhausted -= 1;
+                }
+                self.close_gap(q, start, end, bx.pos, 1);
+            }
             Kind::Pair => {
                 let keep = if m == bx.a { bx.b } else { bx.a };
                 self.set_slot(bx.pos, (bx.phi << self.r) | keep);

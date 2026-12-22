@@ -43,6 +43,7 @@ impl MementoFilter {
         let mut used = 0usize;
         let mut len = 0usize;
         let mut nruns = 0usize;
+        let mut exhausted = 0usize;
         let mut ms = Vec::new();
         let mut enc = Vec::new();
         let mut expected_offsets = vec![0usize; self.nblocks];
@@ -91,6 +92,7 @@ impl MementoFilter {
                     return Err(format!("run {q}: fields not increasing at {pos}"));
                 }
                 prev_phi = bx.phi;
+                exhausted += usize::from(bx.phi.trailing_zeros() >= self.f);
                 if pos + bx.len > end {
                     return Err(format!("run {q}: box at {pos} overruns the run"));
                 }
@@ -155,6 +157,12 @@ impl MementoFilter {
             return Err(format!(
                 "used slots: counted {used}, recorded {}",
                 self.used
+            ));
+        }
+        if exhausted != self.exhausted {
+            return Err(format!(
+                "exhausted boxes: counted {exhausted}, recorded {}",
+                self.exhausted
             ));
         }
         if len != self.len {

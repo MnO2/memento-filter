@@ -232,7 +232,7 @@ connected by tests, the approach used for AWS Cedar:
    `cargo test`; CI also generates fresh ones.
 2. An independent, deliberately naive model written in Rust is compared with
    the filter after every operation of long random workloads.
-3. A mutation test injects 37 bugs into the filter, one at a time; the tests
+3. A mutation test injects 39 bugs into the filter, one at a time; the tests
    catch all of them.
 
 [docs/verification.md](docs/verification.md) lists the theorems, the

@@ -70,6 +70,8 @@ MUTANTS = [
     # expansion
     ("expand-sort", "boxes.sort_unstable_by_key(|b| b.0);", ""),
     ("expand-phi", "let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));", "let phi = ((bits >> 1) << (age + 1)) | (1 << age);"),
+    ("exhausted-count", "usize::from(age + 1 == self.f)", "usize::from(age == self.f)"),
+    ("exhausted-drop", "self.exhausted -= 1;", ""),
 ]
 
 

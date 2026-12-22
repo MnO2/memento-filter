@@ -4,6 +4,15 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- `insert` no longer stops expanding the table for good after an expansion has
+  failed once. It grows the table again as soon as the entries that had run out
+  of fingerprint bits are removed; before, it returned `Error::Full` although
+  `expand()` would have succeeded.
+
 ## 0.1.0 - 2026-11-28
 
 First public version, published on crates.io.

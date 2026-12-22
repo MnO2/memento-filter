@@ -29,22 +29,17 @@ impl MementoFilter {
     /// [`Error::Full`] if there is no room for the key and the filter cannot
     /// expand; the filter is unchanged in that case.
     pub fn insert(&mut self, key: u64) -> Result<(), Error> {
-        if self.auto_expand && self.used >= self.expand_at && !self.expand_blocked {
-            // Best effort: reaching an expansion limit is not an insertion failure.
-            if self.expand().is_err() {
-                self.expand_blocked = true;
-            }
+        if self.auto_expand && self.used >= self.expand_at && self.can_expand() {
+            // Best effort: a table that cannot grow may still have room.
+            let _ = self.expand();
         }
         let prefix = key >> self.r;
         let m = key & self.mmask;
         let (q, phi) = self.locate(prefix);
         self.touch(q);
         match self.insert_entry(q, phi, m) {
-            Err(Error::Full) if self.auto_expand && !self.expand_blocked => {
-                if self.expand().is_err() {
-                    self.expand_blocked = true;
-                    return Err(Error::Full);
-                }
+            Err(Error::Full) if self.auto_expand && self.can_expand() => {
+                self.expand().map_err(|_| Error::Full)?;
                 let (q, phi) = self.locate(prefix);
                 self.insert_entry(q, phi, m)
             }

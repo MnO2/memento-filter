@@ -203,8 +203,9 @@ pub struct MementoFilter {
     /// Keys stored (counting duplicates).
     len: usize,
     auto_expand: bool,
-    /// Set once automatic expansion failed; avoids rescanning on every insert.
-    expand_blocked: bool,
+    /// Boxes without a fingerprint bit left. The table can only double while
+    /// there are none.
+    exhausted: usize,
     /// For tables too large for the cache: touch the canonical slot of a
     /// quotient before its metadata is examined, so that the cache misses on
     /// the two arrays overlap instead of following one another.
@@ -313,7 +314,7 @@ impl MementoFilter {
             used: 0,
             len: 0,
             auto_expand: cfg.auto_expand,
-            expand_blocked: false,
+            exhausted: 0,
             eager: slot_words * 8 >= EAGER_THRESHOLD_BYTES,
             max_load: cfg.max_load,
             expand_at: ((nslots as f64) * cfg.max_load) as usize,

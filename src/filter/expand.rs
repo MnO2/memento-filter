@@ -12,6 +12,12 @@ use crate::bits::copy_bits;
 use crate::error::Error;
 
 impl MementoFilter {
+    /// Whether every entry has a fingerprint bit, and the hash a quotient bit,
+    /// left for another doubling.
+    pub(super) fn can_expand(&self) -> bool {
+        self.exhausted == 0 && self.qbits + self.f < 64
+    }
+
     /// Doubles the number of canonical slots. Every entry moves one
     /// fingerprint bit into its quotient, so entries keep their identity but
     /// their fingerprints shorten by one bit; entries inserted afterwards get
@@ -36,6 +42,9 @@ impl MementoFilter {
         if self.qbits + self.f >= 64 {
             return Err(Error::QuotientLimit);
         }
+        if self.exhausted > 0 {
+            return Err(Error::FingerprintExhausted);
+        }
         let mut nf =
             Self::alloc(self.config(), self.qbits + 1).map_err(|_| Error::QuotientLimit)?;
         let r = self.r;
@@ -51,13 +60,11 @@ impl MementoFilter {
                 while pos < end {
                     let bx = self.parse_box(pos, end);
                     let age = bx.phi.trailing_zeros();
-                    if age >= self.f {
-                        return Err(Error::FingerprintExhausted);
-                    }
                     let bits = bx.phi >> (age + 1);
                     if bits & 1 == pass {
                         let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));
                         boxes.push((phi, pos, bx.len));
+                        nf.exhausted += usize::from(age + 1 == self.f);
                     }
                     pos += bx.len;
                 }
