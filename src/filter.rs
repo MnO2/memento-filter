@@ -231,10 +231,6 @@ pub struct MementoFilter {
     /// Number of used slots at which `insert` expands the table.
     expand_at: usize,
     max_range_probes: u64,
-    /// Reusable buffers, so that updates do not allocate.
-    scratch_ms: Vec<u64>,
-    scratch_slots: Vec<u64>,
-    scratch_empties: Vec<usize>,
 }
 
 impl fmt::Debug for MementoFilter {
@@ -340,9 +336,6 @@ impl MementoFilter {
             max_load: cfg.max_load,
             expand_at: ((nslots as f64) * cfg.max_load) as usize,
             max_range_probes: cfg.max_range_probes,
-            scratch_ms: Vec::new(),
-            scratch_slots: Vec::new(),
-            scratch_empties: Vec::new(),
         })
     }
 

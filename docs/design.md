@@ -278,8 +278,8 @@ obvious, each because a profile said so.
   occupied bit, before it knows where the run starts. The run almost always
   begins in that cache line, and the processor issues the load while it is
   still working on the metadata, so the two misses overlap.
-- **No allocation on the update path.** Scratch buffers are kept in the
-  filter.
+- **No allocation on the update path.** Every change to a box is made in
+  place, so an insert or remove needs no buffers.
 
 ## Differences from the paper and the reference implementation
 

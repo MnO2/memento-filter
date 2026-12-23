@@ -69,26 +69,42 @@ impl MementoFilter {
             }
             Kind::Multi if bx.count >= 2 => self.multi_remove(q, start, end, bx, m),
             Kind::Multi => {
-                let mut ms = std::mem::take(&mut self.scratch_ms);
-                let mut out = std::mem::take(&mut self.scratch_slots);
-                ms.clear();
-                out.clear();
-                self.decode_box(bx, &mut ms);
-                let at = ms.partition_point(|&x| x < m);
-                debug_assert!(ms[at] == m);
-                ms.remove(at);
-                self.encode_box(bx.phi, &ms, &mut out);
-                for (i, &v) in out.iter().enumerate() {
-                    self.set_slot(bx.pos + i, v);
+                // Two or three mementos: what is left has another shape.
+                let len = self.multi_shrink(bx, m);
+                if len < bx.len {
+                    self.close_gap(q, start, end, bx.pos + len, bx.len - len);
                 }
-                let delta = bx.len - out.len();
-                if delta > 0 {
-                    self.close_gap(q, start, end, bx.pos + out.len(), delta);
-                }
-                self.scratch_ms = ms;
-                self.scratch_slots = out;
             }
         }
+    }
+
+    /// Removes `m` from a `Multi` box of two or three mementos (`count <= 1`)
+    /// and returns how many of its slots are still needed.
+    fn multi_shrink(&mut self, bx: &BoxInfo, m: u64) -> usize {
+        debug_assert!(self.box_contains(bx, m));
+        if bx.count == 0 {
+            // Two equal mementos; the first slot already holds the one left.
+            return 1;
+        }
+        let mid = self.cell((bx.pos + 2) * self.w as usize, bx.nd);
+        let (lo, hi) = if m == bx.b {
+            (mid, bx.a)
+        } else if m == bx.a {
+            (bx.b, mid)
+        } else {
+            (bx.b, bx.a)
+        };
+        let head = bx.phi << self.r;
+        if lo < hi {
+            self.set_slot(bx.pos, head | lo);
+            self.set_slot(bx.pos + 1, hi);
+            return 2;
+        }
+        // Equal mementos: maximum, minimum, and a tail with the count 0.
+        self.set_slot(bx.pos, head | hi);
+        self.set_slot(bx.pos + 1, lo);
+        self.set_slot(bx.pos + 2, 0);
+        3
     }
 
     /// Removes `m` from a `Multi` box that stays `Multi` (`count >= 2`).

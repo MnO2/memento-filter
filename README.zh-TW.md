@@ -153,7 +153,7 @@ range query 把它碰到的 prefix 拿去雜湊（區間不超過一個 partitio
 
 1. 模型被編譯成執行檔。同一份操作腳本先交給它執行，再在 Rust filter 上重放；兩邊的答案與表裡的每一個 slot 都必須相同。repository 裡存有 16 份這樣的腳本，`cargo test` 就會檢查；CI 還會現場產生新的腳本。
 2. 另一份以 Rust 寫成、刻意寫得很笨的獨立模型，在長時間的隨機操作中每一步都和 filter 比對。
-3. mutation testing 對 filter 逐一注入 40 個錯誤，上述測試全部抓得到。
+3. mutation testing 對 filter 逐一注入 45 個錯誤，上述測試全部抓得到。
 
 定理清單、前提假設，以及沒有涵蓋的部分，見 [docs/verification.md](docs/verification.md)。主要的缺口有兩個：Rust 程式碼本身沒有形式化證明；false positive 的*機率*是以統計測試檢查的，沒有形式化。
 

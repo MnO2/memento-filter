@@ -99,9 +99,6 @@ impl MementoFilter {
         }
         nf.len = self.len;
         nf.rebuild_offsets();
-        nf.scratch_ms = std::mem::take(&mut self.scratch_ms);
-        nf.scratch_slots = std::mem::take(&mut self.scratch_slots);
-        nf.scratch_empties = std::mem::take(&mut self.scratch_empties);
         *self = nf;
         Ok(())
     }

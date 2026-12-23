@@ -103,44 +103,46 @@ impl MementoFilter {
                 Ok(())
             }
             Kind::Multi => self.multi_add(q, run_end, bx, m),
-            _ => self.box_add_rewrite(q, run_end, bx, m),
+            _ => self.box_to_multi(q, run_end, bx, m),
         }
     }
 
-    /// Generic path: decode the box, insert, re-encode.
-    fn box_add_rewrite(
+    /// Adds `m` to a box that becomes `Multi` by it: a `Pair`, or a `Single`
+    /// that already holds `m`.
+    fn box_to_multi(
         &mut self,
         q: usize,
         run_end: usize,
         bx: &BoxInfo,
         m: u64,
     ) -> Result<(), Error> {
-        let mut ms = std::mem::take(&mut self.scratch_ms);
-        let mut out = std::mem::take(&mut self.scratch_slots);
-        ms.clear();
-        out.clear();
-        self.decode_box(bx, &mut ms);
-        let at = ms.partition_point(|&x| x <= m);
-        ms.insert(at, m);
-        self.encode_box(bx.phi, &ms, &mut out);
-        let delta = out.len() - bx.len;
-        let res = if delta > 0 {
-            self.open_gap(q, bx.pos + bx.len, delta)
-        } else {
-            Ok(())
+        let w = self.w as usize;
+        let (min, mid, max) = match bx.kind {
+            Kind::Single => (m, None, m),
+            _ if m < bx.a => (m, Some(bx.a), bx.b),
+            _ if m > bx.b => (bx.a, Some(bx.b), m),
+            _ => (bx.a, Some(m), bx.b),
         };
-        if res.is_ok() {
-            for (i, &v) in out.iter().enumerate() {
-                self.set_slot(bx.pos + i, v);
-            }
-            if delta > 0 && bx.pos + bx.len == run_end {
-                self.clear_runend(run_end - 1);
-                self.set_runend(run_end + delta - 1);
-            }
+        let count = usize::from(mid.is_some());
+        let nd = count / self.mmask as usize + 1;
+        let t = 2 + self.tail_slots(nd + count) - bx.len;
+        let at = bx.pos + bx.len;
+        self.open_gap(q, at, t)?;
+        zero_bits::<1, 0>(&mut self.slots, at * w, t * w);
+        if at == run_end {
+            self.clear_runend(run_end - 1);
+            self.set_runend(run_end + t - 1);
         }
-        self.scratch_ms = ms;
-        self.scratch_slots = out;
-        res
+        self.set_slot(bx.pos, (bx.phi << self.r) | max);
+        self.set_slot(bx.pos + 1, min);
+        // Without a middle memento the tail is just the count 0.
+        if let Some(mid) = mid {
+            let tb = (bx.pos + 2) * w;
+            // For `r = 1` this is not the last digit; a zero follows it.
+            self.set_cell(tb, 0, 1);
+            self.set_cell(tb, nd, mid);
+        }
+        Ok(())
     }
 
     /// Adds `m` to a `Multi` box in place, shifting only the cells behind it.
@@ -193,62 +195,48 @@ impl MementoFilter {
     /// unoccupied `q`. Everything from `pos` up to the `t`-th following empty
     /// slot moves right. Run-end bits inside the gap are cleared; block
     /// offsets and the used-slot count are updated. On failure nothing changes.
+    ///
+    /// `t` is 1 or 2; no insertion needs more. A second copy of a `Single`
+    /// memento adds a minimum and a one-cell tail, and what a tail gains at a
+    /// time, a memento and its count digits, fits in two slots.
     fn open_gap(&mut self, q: usize, pos: usize, t: usize) -> Result<(), Error> {
-        let w = self.w as usize;
-        if t == 1 {
-            let e = self.find_first_empty(pos).ok_or(Error::Full)?;
-            if e > pos {
-                move_bits::<1, 0>(&mut self.slots, pos * w, (pos + 1) * w, (e - pos) * w);
-                move_bits::<2, 1>(&mut self.meta, pos, pos + 1, e - pos);
-                self.clear_runend(pos);
-            }
-            for b in (q >> 6) + 1..=(e >> 6) {
-                self.inc_offset(b);
-            }
-            self.used += 1;
-            return Ok(());
+        debug_assert!(t == 1 || t == 2);
+        let first = self.find_first_empty(pos).ok_or(Error::Full)?;
+        if t == 2 {
+            // The slots between the two empty ones only move by one, and have
+            // to get out of the way first.
+            let second = self.find_first_empty(first + 1).ok_or(Error::Full)?;
+            self.shift_right(first + 1, second, 1);
+            self.extend_spill(q, second);
         }
-        let mut empties = std::mem::take(&mut self.scratch_empties);
-        empties.clear();
-        let mut x = pos;
-        for _ in 0..t {
-            match self.find_first_empty(x) {
-                Some(e) => {
-                    empties.push(e);
-                    x = e + 1;
-                }
-                None => {
-                    self.scratch_empties = empties;
-                    return Err(Error::Full);
-                }
-            }
-        }
-        // The stretch ending at the j-th empty slot absorbs the t - j empties
-        // at and after it. Move the last stretch first.
-        for j in (0..t).rev() {
-            let seg_start = if j == 0 { pos } else { empties[j - 1] + 1 };
-            let seg_end = empties[j];
-            let shift = t - j;
-            if seg_end > seg_start {
-                let n = seg_end - seg_start;
-                move_bits::<1, 0>(
-                    &mut self.slots,
-                    seg_start * w,
-                    (seg_start + shift) * w,
-                    n * w,
-                );
-                move_bits::<2, 1>(&mut self.meta, seg_start, seg_start + shift, n);
-            }
-        }
-        zero_bits::<2, 1>(&mut self.meta, pos, t);
-        // Block b gains one leading spill slot per consumed empty at or past its start.
-        for &e in &empties {
-            for b in (q >> 6) + 1..=(e >> 6) {
-                self.inc_offset(b);
-            }
-        }
+        self.shift_right(pos, first, t);
+        self.extend_spill(q, first);
         self.used += t;
-        self.scratch_empties = empties;
         Ok(())
+    }
+
+    /// Moves the slots `[from, to)` and their run-end bits right by `by`, and
+    /// clears the run-end bits of the slots this frees.
+    #[inline]
+    fn shift_right(&mut self, from: usize, to: usize, by: usize) {
+        if from == to {
+            // Nothing in the way: the wanted slot is free.
+            return;
+        }
+        let w = self.w as usize;
+        let n = to - from;
+        move_bits::<1, 0>(&mut self.slots, from * w, (from + by) * w, n * w);
+        move_bits::<2, 1>(&mut self.meta, from, from + by, n);
+        zero_bits::<2, 1>(&mut self.meta, from, by);
+    }
+
+    /// Updates the block offsets after runs of quotient `q` and later have
+    /// taken the empty slot `e`: every block in between starts with one more
+    /// slot of an earlier block's run.
+    #[inline]
+    fn extend_spill(&mut self, q: usize, e: usize) {
+        for b in (q >> 6) + 1..=(e >> 6) {
+            self.inc_offset(b);
+        }
     }
 }

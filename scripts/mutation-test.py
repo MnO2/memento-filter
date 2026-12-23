@@ -27,16 +27,19 @@ TESTS = ["model", "api", "alloc", "lean_conformance"]
 # (name, original text, replacement). Each original must occur exactly once.
 MUTANTS = [
     # insertion: block offsets, run-end bits, gap handling
-    ("offsets-multi", "for &e in &empties {\n            for b in (q >> 6) + 1..=(e >> 6) {",
-     "for &e in &empties {\n            for b in (q >> 6) + 2..=(e >> 6) {"),
-    ("offsets-single", "for b in (q >> 6) + 1..=(e >> 6) {\n                self.inc_offset(b);\n            }\n            self.used += 1;",
-     "for b in (q >> 6) + 2..=(e >> 6) {\n                self.inc_offset(b);\n            }\n            self.used += 1;"),
-    ("gap-clear", "move_bits::<2, 1>(&mut self.meta, pos, pos + 1, e - pos);\n                self.clear_runend(pos);",
-     "move_bits::<2, 1>(&mut self.meta, pos, pos + 1, e - pos);"),
+    ("offsets", "for b in (q >> 6) + 1..=(e >> 6) {", "for b in (q >> 6) + 2..=(e >> 6) {"),
+    ("offsets-second", "self.extend_spill(q, second);", ""),
+    ("gap-clear", "zero_bits::<2, 1>(&mut self.meta, from, by);", ""),
+    ("gap-second", "self.shift_right(first + 1, second, 1);", ""),
     ("single-runend", "self.set_slot(bx.pos + 1, hi);\n                if bx.pos + 1 == run_end {",
      "self.set_slot(bx.pos + 1, hi);\n                if false {"),
     ("new-run-pos", "let pos = q.max(self.runs_end(q));", "let pos = q;"),
     ("box-order", "if bx.phi > phi {\n                break;", "if bx.phi >= phi + 2 {\n                break;"),
+    # small boxes
+    ("to-multi-digits", "self.set_cell(tb, nd, mid);", "self.set_cell(tb, 1, mid);"),
+    ("to-multi-max", "_ if m > bx.b => (bx.a, Some(bx.b), m),", ""),
+    ("shrink-equal", "if lo < hi {\n            self.set_slot(bx.pos, head | lo);", "if lo <= hi {\n            self.set_slot(bx.pos, head | lo);"),
+    ("shrink-min", "(mid, bx.a)\n", "(bx.b, bx.a)\n"),
     # tails
     ("add-digit", "self.set_cell(tb, nd - 1, big as u64);", "self.set_cell(tb, nd - 1, (big - 1) as u64);"),
     ("add-zero", "zero_bits::<1, 0>(&mut self.slots, at * w, delta * w);", ""),

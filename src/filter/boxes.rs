@@ -132,7 +132,9 @@ impl MementoFilter {
         }
     }
 
-    /// Appends the mementos of `bx`, in ascending order, to `out`.
+    /// Appends the mementos of `bx`, in ascending order, to `out`. Together
+    /// with [`encode_box`](Self::encode_box) this is what the invariant
+    /// checker holds the in-place edits of the update paths against.
     pub(super) fn decode_box(&self, bx: &BoxInfo, out: &mut Vec<u64>) {
         match bx.kind {
             Kind::Single => out.push(bx.a),
