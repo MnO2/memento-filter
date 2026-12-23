@@ -77,12 +77,8 @@ impl MementoFilter {
             pos += bx.len;
         }
         // New singleton box at `pos`, keeping the run ordered by field.
-        self.open_gap(q, pos, 1)?;
+        self.grow_run(q, end, pos, 1)?;
         self.set_slot(pos, (phi << r) | m);
-        if pos == end {
-            self.clear_runend(end - 1);
-            self.set_runend(end);
-        }
         self.len += 1;
         Ok(())
     }
@@ -93,13 +89,9 @@ impl MementoFilter {
         match bx.kind {
             Kind::Single if m != bx.a => {
                 let (lo, hi) = if m < bx.a { (m, bx.a) } else { (bx.a, m) };
-                self.open_gap(q, bx.pos + 1, 1)?;
+                self.grow_run(q, run_end, bx.pos + 1, 1)?;
                 self.set_slot(bx.pos, (bx.phi << self.r) | lo);
                 self.set_slot(bx.pos + 1, hi);
-                if bx.pos + 1 == run_end {
-                    self.clear_runend(run_end - 1);
-                    self.set_runend(run_end);
-                }
                 Ok(())
             }
             Kind::Multi => self.multi_add(q, run_end, bx, m),
@@ -127,12 +119,8 @@ impl MementoFilter {
         let nd = count / self.mmask as usize + 1;
         let t = 2 + self.tail_slots(nd + count) - bx.len;
         let at = bx.pos + bx.len;
-        self.open_gap(q, at, t)?;
+        self.grow_run(q, run_end, at, t)?;
         zero_bits::<1, 0>(&mut self.slots, at * w, t * w);
-        if at == run_end {
-            self.clear_runend(run_end - 1);
-            self.set_runend(run_end + t - 1);
-        }
         self.set_slot(bx.pos, (bx.phi << self.r) | max);
         self.set_slot(bx.pos + 1, min);
         // Without a middle memento the tail is just the count 0.
@@ -158,12 +146,8 @@ impl MementoFilter {
         let delta = new_tail - old_tail;
         if delta > 0 {
             let at = bx.pos + bx.len;
-            self.open_gap(q, at, delta)?;
+            self.grow_run(q, run_end, at, delta)?;
             zero_bits::<1, 0>(&mut self.slots, at * w, delta * w);
-            if at == run_end {
-                self.clear_runend(run_end - 1);
-                self.set_runend(run_end + delta - 1);
-            }
         }
         let tb = (bx.pos + 2) * w;
         // Which value enters the tail, and where.
@@ -187,6 +171,21 @@ impl MementoFilter {
         let at = tb + (new_nd + idx) * r;
         move_bits::<1, 0>(&mut self.slots, at, at + r, (c - idx) * r);
         self.set_cell(tb, new_nd + idx, v);
+        Ok(())
+    }
+
+    /// Makes room for `t` slots at `pos`, in or directly after the run of
+    /// quotient `q` that ends (exclusively) at `run_end`, and makes them part
+    /// of that run. On failure nothing changes.
+    #[inline]
+    fn grow_run(&mut self, q: usize, run_end: usize, pos: usize, t: usize) -> Result<(), Error> {
+        self.open_gap(q, pos, t)?;
+        if pos == run_end {
+            // The gap is behind the last slot, so the run-end bit has not
+            // moved with the slots.
+            self.clear_runend(run_end - 1);
+            self.set_runend(run_end + t - 1);
+        }
         Ok(())
     }
 

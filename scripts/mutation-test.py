@@ -31,8 +31,7 @@ MUTANTS = [
     ("offsets-second", "self.extend_spill(q, second);", ""),
     ("gap-clear", "zero_bits::<2, 1>(&mut self.meta, from, by);", ""),
     ("gap-second", "self.shift_right(first + 1, second, 1);", ""),
-    ("single-runend", "self.set_slot(bx.pos + 1, hi);\n                if bx.pos + 1 == run_end {",
-     "self.set_slot(bx.pos + 1, hi);\n                if false {"),
+    ("grow-runend", "if pos == run_end {", "if false {"),
     ("new-run-pos", "let pos = q.max(self.runs_end(q));", "let pos = q;"),
     ("box-order", "if bx.phi > phi {\n                break;", "if bx.phi >= phi + 2 {\n                break;"),
     # small boxes
