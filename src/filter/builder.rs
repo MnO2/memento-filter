@@ -48,7 +48,16 @@ impl Builder {
     /// Number of keys the filter should hold before it needs to expand
     /// (default: `1024`). The table gets the smallest power-of-two number of
     /// slots that holds them below [`max_load_factor`](Self::max_load_factor),
-    /// assuming one slot per key; keys that share a partition need less.
+    /// assuming one slot per key.
+    ///
+    /// Keys that share a partition usually need less than that, but not
+    /// always: a key inserted twice takes three slots, and three keys in one
+    /// partition take four if `memento_bits` exceeds `fingerprint_bits + 1`.
+    /// If such keys are common, the filter expands earlier, or with
+    /// [`auto_expand(false)`](Self::auto_expand) reports [`Error::Full`]
+    /// before it holds `keys` keys. A partition never needs more than 1.5
+    /// slots per key, so asking for 1.5 times the number of keys allows for
+    /// the worst case.
     pub fn capacity(mut self, keys: usize) -> Self {
         self.capacity = keys;
         self
@@ -63,10 +72,14 @@ impl Builder {
 
     /// Fingerprint length of freshly inserted entries, in bits (default:
     /// `10`). A query probes one or two partitions, and each probe is a false
-    /// positive with probability at most about `load / 2^fingerprint_bits`.
+    /// positive with probability at most about `load / 2^fingerprint_bits` in
+    /// a table that has not expanded.
     ///
     /// Entries lose one fingerprint bit per expansion they live through, so
-    /// this is also the number of doublings the oldest entry can survive.
+    /// this is also the number of doublings the oldest entry can survive. The
+    /// shorter fingerprints match more often: once a table has doubled `k`
+    /// times and filled up again, its false positive rate is about
+    /// `1 + k / 2` times the one above.
     pub fn fingerprint_bits(mut self, bits: u32) -> Self {
         self.fingerprint_bits = bits;
         self

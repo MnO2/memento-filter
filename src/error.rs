@@ -16,7 +16,7 @@ pub enum Error {
     /// grow by at most `2^fingerprint_bits` relative to its oldest entry.
     FingerprintExhausted,
     /// Expansion would need more than the 64 hash bits available, or a table
-    /// too large to address.
+    /// too large to address or to allocate.
     QuotientLimit,
 }
 
@@ -28,7 +28,9 @@ impl fmt::Display for Error {
             Error::FingerprintExhausted => {
                 f.write_str("cannot expand: an entry has no fingerprint bits left")
             }
-            Error::QuotientLimit => f.write_str("cannot expand: hash bits exhausted"),
+            Error::QuotientLimit => {
+                f.write_str("cannot expand: hash bits exhausted or table too large")
+            }
         }
     }
 }

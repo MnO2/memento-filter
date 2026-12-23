@@ -43,12 +43,15 @@
 //!   Such a range costs at most two probes.
 //! * [`fingerprint_bits`](Builder::fingerprint_bits): each probe is a false
 //!   positive with probability at most about `load / 2^fingerprint_bits`.
+//!   Growth raises this: a table that has doubled `k` times and is full again
+//!   is at about `1 + k / 2` times that.
 //! * [`capacity`](Builder::capacity): the number of keys expected. The filter
 //!   grows on its own beyond that unless told not to.
 //!
 //! A slot takes `fingerprint_bits + memento_bits + 1` bits plus 2.25 bits of
-//! metadata. A key costs one slot, or as little as `memento_bits` bits when
-//! it shares its partition with many others.
+//! metadata. A key that is alone in its partition costs one slot, and one that
+//! shares it with many others as little as `memento_bits` bits.
+//! [`Builder::capacity`] has the few cases where a key costs more than a slot.
 //!
 //! # Behaviour worth knowing
 //!

@@ -34,7 +34,7 @@ impl MementoFilter {
     /// * [`Error::FingerprintExhausted`] if some entry has no fingerprint bit
     ///   left to give;
     /// * [`Error::QuotientLimit`] if the hash has no bits left for a longer
-    ///   quotient;
+    ///   quotient, or the memory for the larger table cannot be allocated;
     /// * [`Error::Full`] if the runs at the end of the table do not fit the
     ///   spare slots of the larger table. The larger table has more of them
     ///   and its runs are shorter, so this is not expected to happen.

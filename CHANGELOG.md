@@ -4,6 +4,18 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- A table that cannot be allocated no longer aborts the process.
+  `Builder::build` returns `Error::InvalidParameters`, as documented, and
+  `expand` returns `Error::QuotientLimit`. `insert` keeps using the table it has
+  until that is full.
+- Documentation: the false positive rate of a filter that has expanded is
+  higher than `load / 2^fingerprint_bits`, and a key can take up to 1.5 slots, so
+  `Builder::capacity` is not a guarantee.
+
 ## 0.1.1 - 2026-12-22
 
 ### Fixed

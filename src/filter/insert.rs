@@ -20,7 +20,7 @@ impl MementoFilter {
     ///
     /// When the load factor is reached the table is first doubled, unless
     /// the filter was built with
-    /// [`auto_expand(false)`](crate::Builder::auto_expand) or can no longer
+    /// [`auto_expand(false)`](crate::Builder::auto_expand) or cannot
     /// [`expand`](Self::expand). That makes this insertion take time linear
     /// in the size of the table.
     ///
@@ -30,7 +30,8 @@ impl MementoFilter {
     /// expand; the filter is unchanged in that case.
     pub fn insert(&mut self, key: u64) -> Result<(), Error> {
         if self.auto_expand && self.used >= self.expand_at && self.can_expand() {
-            // Best effort: a table that cannot grow may still have room.
+            // Best effort: a table that cannot grow, because there is no
+            // memory for a larger one, may still have room.
             let _ = self.expand();
         }
         let prefix = key >> self.r;

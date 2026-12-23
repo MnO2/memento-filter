@@ -241,6 +241,11 @@ How many slots a key needs depends on how many keys share its partition:
 | 10 | 2 + ⌈9·r / (f + 1 + r)⌉ = 6 | 14.2 |
 | 100 | 2 + ⌈99·r / (f + 1 + r)⌉ = 44 | 10.4 |
 
+A box can also take more slots than it has keys. Two copies of one key take
+three slots, because equal mementos do not fit the two-slot shape, and three
+keys take four if `r > f + 1`, because their two tail cells then need two
+slots. Two equal keys, at 1.5 slots per key, are the worst case.
+
 For large partitions the cost approaches `r` bits per key, because a tail cell
 is just a memento. The spare slots at the end of the table add `10/sqrt(2^Q)`
 relative overhead: 1% at a million slots.

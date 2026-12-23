@@ -121,8 +121,8 @@ sorted runs, with one filter per run.
 | parameter | meaning | how to choose |
 | --- | --- | --- |
 | `memento_bits` (`r`) | The low `r` bits of a key are stored as they are; the remaining high bits, the *prefix*, are hashed. | So that `2^r` is at least the length of the ranges you usually query. Such a range costs at most two probes. |
-| `fingerprint_bits` (`f`) | Fingerprint length of a new entry. | Each probe is a false positive with probability at most about `load / 2^f`. |
-| `capacity` | Expected number of keys. | The table doubles on its own beyond that, unless `auto_expand(false)`. |
+| `fingerprint_bits` (`f`) | Fingerprint length of a new entry. | Each probe is a false positive with probability at most about `load / 2^f`. Growth raises this: a table that has doubled `k` times and is full again is at about `1 + k/2` times that. |
+| `capacity` | Expected number of keys. | The table doubles on its own beyond that, unless `auto_expand(false)`. It is sized for one slot per key; duplicates and small partitions [can need up to 1.5](docs/design.md#space). |
 
 A slot takes `f + r + 1` bits, plus 2.25 bits of metadata. With one key per
 partition that is `(f + r + 3.25) / 0.9` bits per key at 90% load, about 20
@@ -232,7 +232,7 @@ connected by tests, the approach used for AWS Cedar:
    `cargo test`; CI also generates fresh ones.
 2. An independent, deliberately naive model written in Rust is compared with
    the filter after every operation of long random workloads.
-3. A mutation test injects 39 bugs into the filter, one at a time; the tests
+3. A mutation test injects 40 bugs into the filter, one at a time; the tests
    catch all of them.
 
 [docs/verification.md](docs/verification.md) lists the theorems, the
@@ -256,6 +256,7 @@ benches/
   reference/          driver for the authors' C implementation
 tests/
   api.rs              behaviour of the public API
+  alloc.rs            behaviour when memory runs out
   model.rs            randomized comparison with the reference model
   lean_conformance.rs comparison with the Lean model
   common/             the reference model, written in Rust

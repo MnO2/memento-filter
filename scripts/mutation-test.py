@@ -3,7 +3,9 @@
 
 Applies hand-picked bugs to a scratch copy of the crate, one at a time, and
 checks that the test suite fails for each. A mutant that makes the tests hang
-counts as caught. Takes a few minutes. Usage:
+counts as caught; one that does not compile tests nothing and is reported as an
+error. The unmodified crate is tested first and has to pass. Takes a few
+minutes. Usage:
 
     python3 scripts/mutation-test.py [scratch-dir]
 
@@ -20,6 +22,7 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT_SECONDS = 240
+TESTS = ["model", "api", "alloc", "lean_conformance"]
 
 # (name, original text, replacement). Each original must occur exactly once.
 MUTANTS = [
@@ -72,7 +75,30 @@ MUTANTS = [
     ("expand-phi", "let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));", "let phi = ((bits >> 1) << (age + 1)) | (1 << age);"),
     ("exhausted-count", "usize::from(age + 1 == self.f)", "usize::from(age == self.f)"),
     ("exhausted-drop", "self.exhausted -= 1;", ""),
+    # allocation
+    ("alloc-trial", "trial.try_reserve_exact(n).ok()?;", ""),
 ]
+
+
+def outcome(work: pathlib.Path, target: pathlib.Path) -> str:
+    """Tests the crate in `work`: "passed", "failed", "hang" or "broken" (does not compile)."""
+    cmd = ["cargo", "test", "--quiet", "--target-dir", str(target)]
+    for test in TESTS:
+        cmd += ["--test", test]
+    if subprocess.run(cmd + ["--no-run"], cwd=work, capture_output=True).returncode != 0:
+        return "broken"
+    try:
+        code = subprocess.run(cmd, cwd=work, capture_output=True, timeout=TIMEOUT_SECONDS).returncode
+    except subprocess.TimeoutExpired:
+        subprocess.run(["pkill", "-f", str(target / "debug" / "deps")])
+        return "hang"
+    return "failed" if code else "passed"
+
+
+def fresh_copy(work: pathlib.Path) -> None:
+    if work.exists():
+        shutil.rmtree(work)
+    shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns("target", ".lake", ".git"))
 
 
 def main() -> int:
@@ -90,26 +116,27 @@ def main() -> int:
     if bad:
         print("patterns that do not match exactly once:", bad)
         return 2
-    survivors = []
+    # Every mutant would look caught if the tests failed for another reason.
+    fresh_copy(work)
+    baseline = outcome(work, target)
+    if baseline != "passed":
+        print(f"the unmodified crate does not pass its tests: {baseline}")
+        return 2
+    survivors, broken = [], []
     for name, old, new in MUTANTS:
-        if work.exists():
-            shutil.rmtree(work)
-        shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns("target", ".lake", ".git"))
+        fresh_copy(work)
         home = homes[name]
         (work / home.relative_to(ROOT)).write_text(sources[home].replace(old, new))
-        cmd = ["cargo", "test", "--quiet", "--test", "model", "--test", "api", "--test", "lean_conformance",
-               "--target-dir", str(target)]
-        try:
-            caught = subprocess.run(cmd, cwd=work, capture_output=True, timeout=TIMEOUT_SECONDS).returncode != 0
-            how = "caught"
-        except subprocess.TimeoutExpired:
-            caught, how = True, "caught (hang)"
-            subprocess.run(["pkill", "-f", str(target / "debug" / "deps")])
-        print(f"{name:18} {how if caught else 'SURVIVED'}", flush=True)
-        if not caught:
+        result = outcome(work, target)
+        if result == "passed":
             survivors.append(name)
-    print(f"{len(MUTANTS) - len(survivors)}/{len(MUTANTS)} mutants caught; survivors: {survivors}")
-    return 1 if survivors else 0
+        elif result == "broken":
+            broken.append(name)
+        verdict = {"passed": "SURVIVED", "failed": "caught", "hang": "caught (hang)", "broken": "DOES NOT COMPILE"}
+        print(f"{name:18} {verdict[result]}", flush=True)
+    caught = len(MUTANTS) - len(survivors) - len(broken)
+    print(f"{caught}/{len(MUTANTS)} mutants caught; survivors: {survivors}; not compiling: {broken}")
+    return 1 if survivors or broken else 0
 
 
 if __name__ == "__main__":

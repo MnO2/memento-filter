@@ -92,8 +92,8 @@ cargo run --release --example growth       # 自動擴張與它的上限
 | 參數 | 意義 | 怎麼選 |
 | --- | --- | --- |
 | `memento_bits`（`r`） | key 的低 `r` bit 原樣存下來；其餘高位是 *prefix*，會被雜湊 | 讓 `2^r` 不小於常見的查詢區間長度，這樣一次查詢最多 probe 兩次 |
-| `fingerprint_bits`（`f`） | 新 entry 的 fingerprint 長度 | 每次 probe 的 false positive 機率至多約 `load / 2^f` |
-| `capacity` | 預期的 key 數 | 超過後表會自動加倍，除非設定 `auto_expand(false)` |
+| `fingerprint_bits`（`f`） | 新 entry 的 fingerprint 長度 | 每次 probe 的 false positive 機率至多約 `load / 2^f`。擴張會讓它變高：加倍 `k` 次後再填滿的表，約為這個值的 `1 + k/2` 倍 |
+| `capacity` | 預期的 key 數 | 超過後表會自動加倍，除非設定 `auto_expand(false)`。表的大小以每個 key 一個 slot 估算；重複的 key 和 key 很少的 partition [最多可能需要 1.5 個](docs/design.md#space) |
 
 每個 slot 佔 `f + r + 1` bit，另加 2.25 bit 的 metadata。每個 partition 只有一個 key 時，90% 負載下每個 key 約 `(f + r + 3.25) / 0.9` bit，`f = 10, r = 5` 時約 20 bit。同一個 partition 的 key 共用一個 fingerprint，partition 填得越滿，每個 key 的成本越接近 `r` bit。算式見 [docs/design.md](docs/design.md#space)。
 
@@ -153,7 +153,7 @@ range query 把它碰到的 prefix 拿去雜湊（區間不超過一個 partitio
 
 1. 模型被編譯成執行檔。同一份操作腳本先交給它執行，再在 Rust filter 上重放；兩邊的答案與表裡的每一個 slot 都必須相同。repository 裡存有 16 份這樣的腳本，`cargo test` 就會檢查；CI 還會現場產生新的腳本。
 2. 另一份以 Rust 寫成、刻意寫得很笨的獨立模型，在長時間的隨機操作中每一步都和 filter 比對。
-3. mutation testing 對 filter 逐一注入 39 個錯誤，上述測試全部抓得到。
+3. mutation testing 對 filter 逐一注入 40 個錯誤，上述測試全部抓得到。
 
 定理清單、前提假設，以及沒有涵蓋的部分，見 [docs/verification.md](docs/verification.md)。主要的缺口有兩個：Rust 程式碼本身沒有形式化證明；false positive 的*機率*是以統計測試檢查的，沒有形式化。
 
@@ -173,6 +173,7 @@ benches/
   reference/          作者 C 實作的驅動程式
 tests/
   api.rs              公開 API 的行為
+  alloc.rs            記憶體不足時的行為
   model.rs            與參考模型的隨機比對
   lean_conformance.rs 與 Lean 模型的比對
   common/             以 Rust 寫成的參考模型

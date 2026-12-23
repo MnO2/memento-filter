@@ -44,8 +44,10 @@ jobs:
       # One more fingerprint bit for the reference: both tables then use the
       # same memory and run at the same load (see docs/benchmarks.md).
       - name: Run both implementations
+        shell: bash # with `pipefail`, which the default shell does not set
         run: MEMENTO_BENCH_RUNS=3 ./scripts/bench-reference.sh 16 20 | tee results.txt
         env:
           MEMENTO_REFERENCE_EXTRA_FP_BITS: "1"
       - name: Report
+        shell: bash
         run: python3 scripts/bench-report.py results.txt | tee -a "$GITHUB_STEP_SUMMARY"

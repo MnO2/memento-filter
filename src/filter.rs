@@ -94,6 +94,23 @@ const EAGER_THRESHOLD_BYTES: usize = 4 << 20;
 /// Default hash seed.
 const DEFAULT_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
+/// `vec![0; n]`, or `None` if the memory cannot be allocated; `vec!` itself
+/// would abort the process.
+///
+/// Stable Rust has no fallible allocation of zeroed memory, so the size is
+/// tried first and given back. (Filling a reserved vector by hand would work
+/// too, but touches every page of a table that may stay mostly empty.) If
+/// another thread takes the memory in between, this still aborts.
+fn zeroed<T: Clone + Default>(n: usize) -> Option<Vec<T>> {
+    let mut trial: Vec<T> = Vec::new();
+    trial.try_reserve_exact(n).ok()?;
+    // An allocation that is never used may be optimized away, and the check
+    // with it.
+    std::hint::black_box(&mut trial);
+    drop(trial);
+    Some(vec![T::default(); n])
+}
+
 /// The parameters that survive an expansion.
 #[derive(Debug, Clone, Copy)]
 struct Config {
@@ -295,6 +312,10 @@ impl MementoFilter {
             .div_ceil(64)
             .checked_add(1)
             .ok_or(too_big)?;
+        // The largest array first: if anything does not fit, it is this one.
+        let slots = zeroed(slot_words).ok_or(too_big)?;
+        let meta = zeroed(2 * (nblocks + 1)).ok_or(too_big)?;
+        let offsets = zeroed(nblocks + 1).ok_or(too_big)?;
         Ok(MementoFilter {
             r: cfg.r,
             f: cfg.f,
@@ -307,10 +328,10 @@ impl MementoFilter {
             nslots,
             xnslots,
             nblocks,
-            meta: vec![0; 2 * (nblocks + 1)],
-            offsets: vec![0; nblocks + 1],
+            meta,
+            offsets,
             big_offsets: HashMap::new(),
-            slots: vec![0; slot_words],
+            slots,
             used: 0,
             len: 0,
             auto_expand: cfg.auto_expand,
@@ -351,8 +372,9 @@ impl MementoFilter {
         self.len == 0
     }
 
-    /// Number of canonical slots (`2^quotient_bits`). A key takes one slot,
-    /// or less when it shares its partition with other keys.
+    /// Number of canonical slots (`2^quotient_bits`). This is not a number of
+    /// keys: a key takes one slot if it is alone in its partition and usually
+    /// less if it is not; [`Builder::capacity`] has the exceptions.
     pub fn capacity(&self) -> usize {
         self.nslots
     }

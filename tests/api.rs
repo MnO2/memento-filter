@@ -98,6 +98,11 @@ fn invalid_parameters() {
         b().max_load_factor(1.5).build(),
         Err(Error::InvalidParameters(_))
     ));
+    // Valid widths, but the table is larger than any address space.
+    assert!(matches!(
+        b().quotient_bits(55).fingerprint_bits(9).build(),
+        Err(Error::InvalidParameters(_))
+    ));
     assert!(b().memento_bits(40).fingerprint_bits(23).build().is_ok());
     assert!(Error::Full.to_string().contains("full"));
 }
