@@ -61,7 +61,7 @@ MUTANTS = [
     ("fp-age", "qf.wrapping_shl(phi.trailing_zeros())", "qf"),
     ("range-hi", "self.probe(p_hi, 0, hi & mmask)", "self.probe(p_hi, 0, mmask)"),
     ("range-lo", "self.probe(p_lo, lo & mmask, mmask)", "self.probe(p_lo, 0, mmask)"),
-    ("range-cap", "if p_hi - p_lo >= self.max_range_probes {", "if p_hi - p_lo > self.max_range_probes {"),
+    ("range-cap", "if p_hi - p_lo >= self.cfg.max_range_probes {", "if p_hi - p_lo > self.cfg.max_range_probes {"),
     ("range-middle", "while p < p_hi {\n            if self.probe(p, 0, mmask) {", "while p + 1 < p_hi {\n            if self.probe(p, 0, mmask) {"),
     # deletion
     ("remove-longest", "bx.phi.trailing_zeros() < b.phi.trailing_zeros()", "bx.phi.trailing_zeros() > b.phi.trailing_zeros()"),
@@ -78,14 +78,14 @@ MUTANTS = [
     # expansion
     ("expand-sort", "boxes.sort_unstable_by_key(|b| b.0);", ""),
     ("expand-phi", "let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));", "let phi = ((bits >> 1) << (age + 1)) | (1 << age);"),
-    ("exhausted-count", "usize::from(age + 1 == self.f)", "usize::from(age == self.f)"),
+    ("exhausted-count", "usize::from(age + 1 == self.cfg.f)", "usize::from(age == self.cfg.f)"),
     ("exhausted-drop", "self.exhausted -= 1;", ""),
     ("quotient-limit", "return Err(Error::QuotientLimit);", "return Err(Error::Full);"),
     # parameters and accessors
     ("expand-threshold", "self.used >= self.expand_at", "self.used > self.expand_at"),
     ("max-load", "((nslots as f64) * cfg.max_load) as usize", "((nslots as f64) * 0.95) as usize"),
-    ("max-load-kept", "max_load: self.max_load,", "max_load: 0.95,"),
-    ("capacity-load", "self.capacity as f64 / self.max_load_factor", "self.capacity as f64"),
+    ("max-load-kept", "Self::alloc(self.cfg, self.qbits + 1)", "Self::alloc(super::Config { max_load: 0.95, ..self.cfg }, self.qbits + 1)"),
+    ("capacity-load", "self.capacity as f64 / self.cfg.max_load", "self.capacity as f64"),
     ("range-excluded", "match x.checked_add(1) {", "match Some(x).filter(|&x| x < u64::MAX) {"),
     ("memory-usage", "self.meta.len() * 8 + self.offsets.len() * 2 + self.slots.len() * 8", "self.slots.len() * 8"),
     # allocation

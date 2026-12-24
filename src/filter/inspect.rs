@@ -92,7 +92,7 @@ impl MementoFilter {
                     return Err(format!("run {q}: fields not increasing at {pos}"));
                 }
                 prev_phi = bx.phi;
-                exhausted += usize::from(bx.phi.trailing_zeros() >= self.f);
+                exhausted += usize::from(bx.phi.trailing_zeros() >= self.cfg.f);
                 if pos + bx.len > end {
                     return Err(format!("run {q}: box at {pos} overruns the run"));
                 }

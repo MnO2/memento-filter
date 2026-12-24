@@ -21,12 +21,7 @@ use crate::error::Error;
 pub struct Builder {
     capacity: usize,
     quotient_bits: Option<u32>,
-    fingerprint_bits: u32,
-    memento_bits: u32,
-    seed: u64,
-    auto_expand: bool,
-    max_load_factor: f64,
-    max_range_probes: u64,
+    cfg: Config,
 }
 
 impl Default for Builder {
@@ -34,12 +29,14 @@ impl Default for Builder {
         Builder {
             capacity: 1024,
             quotient_bits: None,
-            fingerprint_bits: 10,
-            memento_bits: 8,
-            seed: DEFAULT_SEED,
-            auto_expand: true,
-            max_load_factor: 0.95,
-            max_range_probes: 256,
+            cfg: Config {
+                r: 8,
+                f: 10,
+                seed: DEFAULT_SEED,
+                auto_expand: true,
+                max_load: 0.95,
+                max_range_probes: 256,
+            },
         }
     }
 }
@@ -84,7 +81,7 @@ impl Builder {
     /// Quotient and fingerprint share the 64 bits of the hash, so a table has
     /// at most `2^(64 - fingerprint_bits)` slots, however it got there.
     pub fn fingerprint_bits(mut self, bits: u32) -> Self {
-        self.fingerprint_bits = bits;
+        self.cfg.f = bits;
         self
     }
 
@@ -96,14 +93,14 @@ impl Builder {
     /// ranges you usually query. `fingerprint_bits + memento_bits` may be at
     /// most 63.
     pub fn memento_bits(mut self, bits: u32) -> Self {
-        self.memento_bits = bits;
+        self.cfg.r = bits;
         self
     }
 
     /// Seed of the prefix hash. Two filters answer identically only if they
     /// were built with the same seed.
     pub fn seed(mut self, seed: u64) -> Self {
-        self.seed = seed;
+        self.cfg.seed = seed;
         self
     }
 
@@ -112,14 +109,14 @@ impl Builder {
     /// size and `insert` reports [`Error::Full`] once it has no room. Inserts
     /// become much slower before that, from a load of about `0.95` on.
     pub fn auto_expand(mut self, yes: bool) -> Self {
-        self.auto_expand = yes;
+        self.cfg.auto_expand = yes;
         self
     }
 
     /// Fraction of canonical slots in use that triggers automatic expansion
     /// (default: `0.95`). Must be in `(0, 1]`.
     pub fn max_load_factor(mut self, load: f64) -> Self {
-        self.max_load_factor = load;
+        self.cfg.max_load = load;
         self
     }
 
@@ -127,7 +124,7 @@ impl Builder {
     /// Queries spanning more partitions conservatively answer `true` for a
     /// non-empty filter (default: `256`).
     pub fn max_range_probes(mut self, probes: u64) -> Self {
-        self.max_range_probes = probes;
+        self.cfg.max_range_probes = probes;
         self
     }
 
@@ -146,7 +143,7 @@ impl Builder {
     ///   `capacity`;
     /// * `0 < max_load_factor <= 1`.
     pub fn build(self) -> Result<MementoFilter, Error> {
-        if !(self.max_load_factor > 0.0 && self.max_load_factor <= 1.0) {
+        if !(self.cfg.max_load > 0.0 && self.cfg.max_load <= 1.0) {
             return Err(Error::InvalidParameters(
                 "max_load_factor must be in (0, 1]",
             ));
@@ -154,7 +151,7 @@ impl Builder {
         let qbits = match self.quotient_bits {
             Some(q) => q,
             None => {
-                let want = (self.capacity as f64 / self.max_load_factor).ceil();
+                let want = (self.capacity as f64 / self.cfg.max_load).ceil();
                 let mut q = MIN_QBITS;
                 while q < 63 && ((1u64 << q) as f64) < want {
                     q += 1;
@@ -162,14 +159,6 @@ impl Builder {
                 q
             }
         };
-        let cfg = Config {
-            r: self.memento_bits,
-            f: self.fingerprint_bits,
-            seed: self.seed,
-            auto_expand: self.auto_expand,
-            max_load: self.max_load_factor,
-            max_range_probes: self.max_range_probes,
-        };
-        MementoFilter::alloc(cfg, qbits)
+        MementoFilter::alloc(self.cfg, qbits)
     }
 }

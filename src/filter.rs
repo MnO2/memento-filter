@@ -111,7 +111,8 @@ fn zeroed<T: Clone + Default>(n: usize) -> Option<Vec<T>> {
     Some(vec![T::default(); n])
 }
 
-/// The parameters that survive an expansion.
+/// The parameters that do not depend on the size of the table: set by the
+/// [`Builder`] and kept by every expansion.
 #[derive(Debug, Clone, Copy)]
 struct Config {
     /// Memento bits.
@@ -120,6 +121,7 @@ struct Config {
     f: u32,
     seed: u64,
     auto_expand: bool,
+    /// Fraction of the canonical slots in use at which `insert` expands.
     max_load: f64,
     max_range_probes: u64,
 }
@@ -181,15 +183,11 @@ struct BoxInfo {
 /// `Sync`, so it can be shared between threads behind a lock of your choice.
 #[derive(Clone)]
 pub struct MementoFilter {
-    /// Memento bits.
-    r: u32,
-    /// Fingerprint bits of a fresh entry.
-    f: u32,
+    cfg: Config,
     /// Slot width: `f + 1 + r`.
     w: u32,
     /// Quotient bits.
     qbits: u32,
-    seed: u64,
     /// Low `r` bits: the memento of a slot or key.
     mmask: u64,
     /// Low `f` bits.
@@ -219,7 +217,6 @@ pub struct MementoFilter {
     used: usize,
     /// Keys stored (counting duplicates).
     len: usize,
-    auto_expand: bool,
     /// Boxes without a fingerprint bit left. The table can only double while
     /// there are none.
     exhausted: usize,
@@ -227,10 +224,8 @@ pub struct MementoFilter {
     /// quotient before its metadata is examined, so that the cache misses on
     /// the two arrays overlap instead of following one another.
     eager: bool,
-    max_load: f64,
     /// Number of used slots at which `insert` expands the table.
     expand_at: usize,
-    max_range_probes: u64,
 }
 
 impl fmt::Debug for MementoFilter {
@@ -239,8 +234,8 @@ impl fmt::Debug for MementoFilter {
             .field("len", &self.len)
             .field("slots_used", &self.used)
             .field("quotient_bits", &self.qbits)
-            .field("fingerprint_bits", &self.f)
-            .field("memento_bits", &self.r)
+            .field("fingerprint_bits", &self.cfg.f)
+            .field("memento_bits", &self.cfg.r)
             .finish()
     }
 }
@@ -313,11 +308,9 @@ impl MementoFilter {
         let meta = zeroed(2 * (nblocks + 1)).ok_or(too_big)?;
         let offsets = zeroed(nblocks + 1).ok_or(too_big)?;
         Ok(MementoFilter {
-            r: cfg.r,
-            f: cfg.f,
+            cfg,
             w,
             qbits,
-            seed: cfg.seed,
             mmask: mask(cfg.r),
             fpmask: mask(cfg.f),
             fieldmask: mask(cfg.f + 1),
@@ -330,25 +323,10 @@ impl MementoFilter {
             slots,
             used: 0,
             len: 0,
-            auto_expand: cfg.auto_expand,
             exhausted: 0,
             eager: slot_words * 8 >= EAGER_THRESHOLD_BYTES,
-            max_load: cfg.max_load,
             expand_at: ((nslots as f64) * cfg.max_load) as usize,
-            max_range_probes: cfg.max_range_probes,
         })
-    }
-
-    /// The parameters a table of another size inherits.
-    fn config(&self) -> Config {
-        Config {
-            r: self.r,
-            f: self.f,
-            seed: self.seed,
-            auto_expand: self.auto_expand,
-            max_load: self.max_load,
-            max_range_probes: self.max_range_probes,
-        }
     }
 
     // ------------------------------------------------------------------
@@ -389,12 +367,12 @@ impl MementoFilter {
 
     /// Fingerprint bits of a freshly inserted entry.
     pub fn fingerprint_bits(&self) -> u32 {
-        self.f
+        self.cfg.f
     }
 
     /// Memento bits.
     pub fn memento_bits(&self) -> u32 {
-        self.r
+        self.cfg.r
     }
 
     /// Heap memory used by the filter's tables, in bytes: `fingerprint_bits +
@@ -498,7 +476,7 @@ impl MementoFilter {
     /// Quotient and fresh fingerprint field of a prefix.
     #[inline(always)]
     fn locate(&self, prefix: u64) -> (usize, u64) {
-        let h = mix64(prefix ^ self.seed);
+        let h = mix64(prefix ^ self.cfg.seed);
         let q = (h & (self.nslots as u64 - 1)) as usize;
         let phi = (((h >> self.qbits) & self.fpmask) << 1) | 1;
         (q, phi)

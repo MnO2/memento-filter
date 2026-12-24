@@ -20,7 +20,7 @@ impl MementoFilter {
     #[inline]
     pub fn may_contain(&self, key: u64) -> bool {
         let m = key & self.mmask;
-        self.probe(key >> self.r, m, m)
+        self.probe(key >> self.cfg.r, m, m)
     }
 
     /// Whether the filter may contain a key in the inclusive range
@@ -36,14 +36,14 @@ impl MementoFilter {
         if lo > hi {
             return false;
         }
-        let r = self.r;
+        let r = self.cfg.r;
         let mmask = self.mmask;
         let p_lo = lo >> r;
         let p_hi = hi >> r;
         if p_lo == p_hi {
             return self.probe(p_lo, lo & mmask, hi & mmask);
         }
-        if p_hi - p_lo >= self.max_range_probes {
+        if p_hi - p_lo >= self.cfg.max_range_probes {
             return self.len != 0;
         }
         if self.probe(p_lo, lo & mmask, mmask) || self.probe(p_hi, 0, hi & mmask) {
@@ -84,7 +84,7 @@ impl MementoFilter {
     /// Whether some box matching `prefix` holds a memento in `[lo, hi]`.
     #[inline]
     fn probe(&self, prefix: u64, lo: u64, hi: u64) -> bool {
-        let h = mix64(prefix ^ self.seed);
+        let h = mix64(prefix ^ self.cfg.seed);
         let q = (h & (self.nslots as u64 - 1)) as usize;
         if (self.meta[(q >> 6) * 2] >> (q & 63)) & 1 == 0 {
             return false;
@@ -101,7 +101,7 @@ impl MementoFilter {
     /// its run, parsing each just far enough to skip it or answer.
     fn probe_run(&self, q: usize, qf: u64, lo: u64, hi: u64) -> bool {
         let (start, end) = self.run_bounds(q);
-        let r = self.r;
+        let r = self.cfg.r;
         let mmask = self.mmask;
         let mut pos = start;
         let mut s0 = self.slot(pos);
@@ -130,13 +130,13 @@ impl MementoFilter {
                 pos += 2;
             } else {
                 // m0 is the maximum, s1 the minimum.
-                let (count, nd) = self.read_count(pos + 2);
+                let tb = self.tail_bit(pos);
+                let (count, nd) = self.read_count(tb);
                 if matches && lo <= m0 && s1 <= hi {
                     if lo <= s1 || m0 <= hi {
                         return true;
                     }
                     // min < lo <= hi < max: consult the sorted tail.
-                    let tb = (pos + 2) * self.w as usize;
                     let i = self.tail_lower_bound(tb, nd, count, lo);
                     if i < count && self.cell(tb, nd + i) <= hi {
                         return true;

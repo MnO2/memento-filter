@@ -8,32 +8,47 @@ impl MementoFilter {
     /// Slots needed for a tail of `ncells` cells.
     #[inline(always)]
     pub(super) fn tail_slots(&self, ncells: usize) -> usize {
-        (ncells * self.r as usize).div_ceil(self.w as usize)
+        (ncells * self.cfg.r as usize).div_ceil(self.w as usize)
+    }
+
+    /// First bit, in the slot array, of the tail of the box at slot `pos`. The
+    /// maximum and the minimum take the two slots before it.
+    #[inline(always)]
+    pub(super) fn tail_bit(&self, pos: usize) -> usize {
+        (pos + 2) * self.w as usize
+    }
+
+    /// Number of cells that the count of a tail of `count` mementos takes: one
+    /// for each time it holds `B = 2^r - 1`, and the final digit.
+    #[inline(always)]
+    pub(super) fn count_digits(&self, count: usize) -> usize {
+        count / self.mmask as usize + 1
     }
 
     /// The `i`-th `r`-bit cell of the tail starting at bit `tail_bit` of the
     /// slot array.
     #[inline(always)]
     pub(super) fn cell(&self, tail_bit: usize, i: usize) -> u64 {
-        get_bits::<1, 0>(&self.slots, tail_bit + i * self.r as usize, self.r)
+        let r = self.cfg.r;
+        get_bits::<1, 0>(&self.slots, tail_bit + i * r as usize, r)
     }
 
     /// Overwrites the `i`-th cell of the tail starting at bit `tail_bit`.
     #[inline(always)]
     pub(super) fn set_cell(&mut self, tail_bit: usize, i: usize, v: u64) {
-        set_bits::<1, 0>(&mut self.slots, tail_bit + i * self.r as usize, self.r, v)
+        let r = self.cfg.r;
+        set_bits::<1, 0>(&mut self.slots, tail_bit + i * r as usize, r, v)
     }
 
-    /// Reads the count stored at the start of the tail beginning at slot
-    /// `tail_slot`; returns `(count, number_of_digits)`.
+    /// Reads the count at the start of the tail starting at bit `tail_bit` of
+    /// the slot array; returns `(count, number_of_digits)`.
     #[inline]
-    pub(super) fn read_count(&self, tail_slot: usize) -> (usize, usize) {
-        let base = tail_slot * self.w as usize;
+    pub(super) fn read_count(&self, tail_bit: usize) -> (usize, usize) {
         let big = self.mmask;
         let mut c = 0usize;
         let mut i = 0usize;
         loop {
-            let d = self.cell(base, i);
+            let d = self.cell(tail_bit, i);
             i += 1;
             if d == big {
                 c += big as usize;
@@ -48,7 +63,7 @@ impl MementoFilter {
     #[inline]
     pub(super) fn parse_box(&self, pos: usize, run_end: usize) -> BoxInfo {
         let s0 = self.slot(pos);
-        let phi = s0 >> self.r;
+        let phi = s0 >> self.cfg.r;
         let a = s0 & self.mmask;
         if pos + 1 < run_end {
             let s1 = self.slot(pos + 1);
@@ -65,7 +80,7 @@ impl MementoFilter {
                         nd: 0,
                     };
                 }
-                let (count, nd) = self.read_count(pos + 2);
+                let (count, nd) = self.read_count(self.tail_bit(pos));
                 let len = 2 + self.tail_slots(nd + count);
                 return BoxInfo {
                     pos,
@@ -125,7 +140,7 @@ impl MementoFilter {
                 if m < bx.b || m > bx.a {
                     return false;
                 }
-                let tb = (bx.pos + 2) * self.w as usize;
+                let tb = self.tail_bit(bx.pos);
                 let i = self.tail_lower_bound(tb, bx.nd, bx.count, m);
                 i < bx.count && self.cell(tb, bx.nd + i) == m
             }
@@ -144,7 +159,7 @@ impl MementoFilter {
             }
             Kind::Multi => {
                 out.push(bx.b);
-                let tb = (bx.pos + 2) * self.w as usize;
+                let tb = self.tail_bit(bx.pos);
                 for i in 0..bx.count {
                     out.push(self.cell(tb, bx.nd + i));
                 }
@@ -156,7 +171,7 @@ impl MementoFilter {
     /// Appends the slot encoding of a box with field `phi` and the non-empty
     /// ascending memento list `ms` to `out`.
     pub(super) fn encode_box(&self, phi: u64, ms: &[u64], out: &mut Vec<u64>) {
-        let r = self.r;
+        let r = self.cfg.r;
         let k = ms.len();
         debug_assert!(k >= 1);
         if k == 1 {

@@ -24,7 +24,7 @@ impl MementoFilter {
     /// colliding entry and cause false negatives for the key it stood for.
     pub fn remove(&mut self, key: u64) -> bool {
         let m = key & self.mmask;
-        let (q, qf) = self.locate(key >> self.r);
+        let (q, qf) = self.locate(key >> self.cfg.r);
         if !self.is_occupied(q) {
             return false;
         }
@@ -57,14 +57,14 @@ impl MementoFilter {
     fn box_remove(&mut self, q: usize, start: usize, end: usize, bx: &BoxInfo, m: u64) {
         match bx.kind {
             Kind::Single => {
-                if bx.phi.trailing_zeros() >= self.f {
+                if bx.phi.trailing_zeros() >= self.cfg.f {
                     self.exhausted -= 1;
                 }
                 self.close_gap(q, start, end, bx.pos, 1);
             }
             Kind::Pair => {
                 let keep = if m == bx.a { bx.b } else { bx.a };
-                self.set_slot(bx.pos, (bx.phi << self.r) | keep);
+                self.set_slot(bx.pos, (bx.phi << self.cfg.r) | keep);
                 self.close_gap(q, start, end, bx.pos + 1, 1);
             }
             Kind::Multi if bx.count >= 2 => self.multi_remove(q, start, end, bx, m),
@@ -86,7 +86,7 @@ impl MementoFilter {
             // Two equal mementos; the first slot already holds the one left.
             return 1;
         }
-        let mid = self.cell((bx.pos + 2) * self.w as usize, bx.nd);
+        let mid = self.cell(self.tail_bit(bx.pos), bx.nd);
         let (lo, hi) = if m == bx.b {
             (mid, bx.a)
         } else if m == bx.a {
@@ -94,7 +94,7 @@ impl MementoFilter {
         } else {
             (bx.b, bx.a)
         };
-        let head = bx.phi << self.r;
+        let head = bx.phi << self.cfg.r;
         if lo < hi {
             self.set_slot(bx.pos, head | lo);
             self.set_slot(bx.pos + 1, hi);
@@ -109,17 +109,16 @@ impl MementoFilter {
 
     /// Removes `m` from a `Multi` box that stays `Multi` (`count >= 2`).
     fn multi_remove(&mut self, q: usize, start: usize, end: usize, bx: &BoxInfo, m: u64) {
-        let r = self.r as usize;
-        let w = self.w as usize;
+        let r = self.cfg.r as usize;
         let big = self.mmask as usize;
         let (c, nd) = (bx.count, bx.nd);
-        let tb = (bx.pos + 2) * w;
+        let tb = self.tail_bit(bx.pos);
         // Which tail cell leaves, and what replaces a removed extreme. The
         // maximum first: in a box of equal mementos it is also the minimum,
         // and taking the last cell moves no other.
         let idx = if m == bx.a {
             let new_max = self.cell(tb, nd + c - 1);
-            self.set_slot(bx.pos, (bx.phi << self.r) | new_max);
+            self.set_slot(bx.pos, (bx.phi << self.cfg.r) | new_max);
             c - 1
         } else if m == bx.b {
             let new_min = self.cell(tb, nd);
@@ -134,7 +133,7 @@ impl MementoFilter {
         move_bits::<1, 0>(&mut self.slots, at + r, at, (c - 1 - idx) * r);
         self.set_cell(tb, nd + c - 1, 0);
         let new_c = c - 1;
-        let new_nd = new_c / big + 1;
+        let new_nd = self.count_digits(new_c);
         if new_nd < nd {
             // The count loses its final (zero) digit.
             move_bits::<1, 0>(&mut self.slots, tb + nd * r, tb + (nd - 1) * r, new_c * r);

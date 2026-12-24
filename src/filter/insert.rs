@@ -29,17 +29,17 @@ impl MementoFilter {
     /// [`Error::Full`] if there is no room for the key and the filter cannot
     /// expand; the filter is unchanged in that case.
     pub fn insert(&mut self, key: u64) -> Result<(), Error> {
-        if self.auto_expand && self.used >= self.expand_at && self.can_expand() {
+        if self.cfg.auto_expand && self.used >= self.expand_at && self.can_expand() {
             // Best effort: a table that cannot grow, because there is no
             // memory for a larger one, may still have room.
             let _ = self.expand();
         }
-        let prefix = key >> self.r;
+        let prefix = key >> self.cfg.r;
         let m = key & self.mmask;
         let (q, phi) = self.locate(prefix);
         self.touch(q);
         match self.insert_entry(q, phi, m) {
-            Err(Error::Full) if self.auto_expand && self.can_expand() => {
+            Err(Error::Full) if self.cfg.auto_expand && self.can_expand() => {
                 self.expand().map_err(|_| Error::Full)?;
                 let (q, phi) = self.locate(prefix);
                 self.insert_entry(q, phi, m)
@@ -51,7 +51,7 @@ impl MementoFilter {
     /// Inserts memento `m` with fresh field `phi` at quotient `q`. On failure
     /// nothing changes.
     fn insert_entry(&mut self, q: usize, phi: u64, m: u64) -> Result<(), Error> {
-        let r = self.r;
+        let r = self.cfg.r;
         if !self.is_occupied(q) {
             // New run, placed after every run of a smaller quotient.
             let pos = q.max(self.runs_end(q));
@@ -90,7 +90,7 @@ impl MementoFilter {
             Kind::Single if m != bx.a => {
                 let (lo, hi) = if m < bx.a { (m, bx.a) } else { (bx.a, m) };
                 self.grow_run(q, run_end, bx.pos + 1, 1)?;
-                self.set_slot(bx.pos, (bx.phi << self.r) | lo);
+                self.set_slot(bx.pos, (bx.phi << self.cfg.r) | lo);
                 self.set_slot(bx.pos + 1, hi);
                 Ok(())
             }
@@ -116,16 +116,16 @@ impl MementoFilter {
             _ => (bx.a, Some(m), bx.b),
         };
         let count = usize::from(mid.is_some());
-        let nd = count / self.mmask as usize + 1;
+        let nd = self.count_digits(count);
         let t = 2 + self.tail_slots(nd + count) - bx.len;
         let at = bx.pos + bx.len;
         self.grow_run(q, run_end, at, t)?;
         zero_bits::<1, 0>(&mut self.slots, at * w, t * w);
-        self.set_slot(bx.pos, (bx.phi << self.r) | max);
+        self.set_slot(bx.pos, (bx.phi << self.cfg.r) | max);
         self.set_slot(bx.pos + 1, min);
         // Without a middle memento the tail is just the count 0.
         if let Some(mid) = mid {
-            let tb = (bx.pos + 2) * w;
+            let tb = self.tail_bit(bx.pos);
             // For `r = 1` this is not the last digit; a zero follows it.
             self.set_cell(tb, 0, 1);
             self.set_cell(tb, nd, mid);
@@ -135,12 +135,12 @@ impl MementoFilter {
 
     /// Adds `m` to a `Multi` box in place, shifting only the cells behind it.
     fn multi_add(&mut self, q: usize, run_end: usize, bx: &BoxInfo, m: u64) -> Result<(), Error> {
-        let r = self.r as usize;
+        let r = self.cfg.r as usize;
         let w = self.w as usize;
         let big = self.mmask as usize;
         let (c, nd) = (bx.count, bx.nd);
         let new_c = c + 1;
-        let new_nd = new_c / big + 1;
+        let new_nd = self.count_digits(new_c);
         let old_tail = bx.len - 2;
         let new_tail = self.tail_slots(new_nd + new_c);
         let delta = new_tail - old_tail;
@@ -149,7 +149,7 @@ impl MementoFilter {
             self.grow_run(q, run_end, at, delta)?;
             zero_bits::<1, 0>(&mut self.slots, at * w, delta * w);
         }
-        let tb = (bx.pos + 2) * w;
+        let tb = self.tail_bit(bx.pos);
         // Which value enters the tail, and where.
         let (v, idx) = if m < bx.b {
             self.set_slot(bx.pos + 1, m);
@@ -157,7 +157,7 @@ impl MementoFilter {
         } else if m >= bx.a {
             // Another copy of the maximum goes behind the ones in the tail,
             // where no cell has to move for it.
-            self.set_slot(bx.pos, (bx.phi << self.r) | m);
+            self.set_slot(bx.pos, (bx.phi << self.cfg.r) | m);
             (bx.a, c)
         } else {
             (m, self.tail_lower_bound(tb, nd, c, m))

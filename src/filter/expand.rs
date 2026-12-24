@@ -15,7 +15,7 @@ impl MementoFilter {
     /// Whether every entry has a fingerprint bit, and the hash a quotient bit,
     /// left for another doubling.
     pub(super) fn can_expand(&self) -> bool {
-        self.exhausted == 0 && self.qbits + self.f < 64
+        self.exhausted == 0 && self.qbits + self.cfg.f < 64
     }
 
     /// Doubles the number of canonical slots. Every entry moves one
@@ -39,15 +39,14 @@ impl MementoFilter {
     ///   spare slots of the larger table. The larger table has more of them
     ///   and its runs are shorter, so this is not expected to happen.
     pub fn expand(&mut self) -> Result<(), Error> {
-        if self.qbits + self.f >= 64 {
+        if self.qbits + self.cfg.f >= 64 {
             return Err(Error::QuotientLimit);
         }
         if self.exhausted > 0 {
             return Err(Error::FingerprintExhausted);
         }
-        let mut nf =
-            Self::alloc(self.config(), self.qbits + 1).map_err(|_| Error::QuotientLimit)?;
-        let r = self.r;
+        let mut nf = Self::alloc(self.cfg, self.qbits + 1).map_err(|_| Error::QuotientLimit)?;
+        let r = self.cfg.r;
         let w = self.w as usize;
         let mut boxes: Vec<(u64, usize, usize)> = Vec::new();
         let mut cursor = 0usize;
@@ -64,7 +63,7 @@ impl MementoFilter {
                     if bits & 1 == pass {
                         let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));
                         boxes.push((phi, pos, bx.len));
-                        nf.exhausted += usize::from(age + 1 == self.f);
+                        nf.exhausted += usize::from(age + 1 == self.cfg.f);
                     }
                     pos += bx.len;
                 }
