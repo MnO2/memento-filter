@@ -143,7 +143,14 @@ and for well-filled partitions the cost approaches `r` bits per key.
   entries already stored, and new entries get full-length fingerprints. Once
   the oldest entry has no bit left, `expand()` returns
   `Error::FingerprintExhausted`: a filter grows by at most a factor of `2^f`
-  relative to its oldest entry. Inserts keep working until the table is full.
+  relative to its oldest entry. Quotient and fingerprint also have to fit in 64
+  hash bits, so no table grows beyond `2^(64 - f)` slots; that matters for long
+  fingerprints only.
+- **A table that cannot grow gets slow before it is full.** Inserts keep working
+  until it is physically full, but each one shifts everything up to the next
+  free slot. Beyond a load of about 0.95 that distance climbs steeply: the last
+  inserts take hundreds of times as long as those at 0.9, and more in a large
+  table.
 - **Keys are `u64`.** Longer or variable-length keys have to be mapped to 64
   bits in an order-preserving way first.
 - **Thread safety.** Queries take `&self` and updates `&mut self`. The filter
@@ -232,7 +239,7 @@ connected by tests, the approach used for AWS Cedar:
    `cargo test`; CI also generates fresh ones.
 2. An independent, deliberately naive model written in Rust is compared with
    the filter after every operation of long random workloads.
-3. A mutation test injects 45 bugs into the filter, one at a time; the tests
+3. A mutation test injects 52 bugs into the filter, one at a time; the tests
    catch all of them.
 
 [docs/verification.md](docs/verification.md) lists the theorems, the

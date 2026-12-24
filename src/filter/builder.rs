@@ -80,6 +80,9 @@ impl Builder {
     /// shorter fingerprints match more often: once a table has doubled `k`
     /// times and filled up again, its false positive rate is about
     /// `1 + k / 2` times the one above.
+    ///
+    /// Quotient and fingerprint share the 64 bits of the hash, so a table has
+    /// at most `2^(64 - fingerprint_bits)` slots, however it got there.
     pub fn fingerprint_bits(mut self, bits: u32) -> Self {
         self.fingerprint_bits = bits;
         self
@@ -106,7 +109,8 @@ impl Builder {
 
     /// Whether [`MementoFilter::insert`] doubles the table when the load
     /// factor is reached (default: `true`). When `false`, the table keeps its
-    /// size and `insert` reports [`Error::Full`] once it has no room.
+    /// size and `insert` reports [`Error::Full`] once it has no room. Inserts
+    /// become much slower before that, from a load of about `0.95` on.
     pub fn auto_expand(mut self, yes: bool) -> Self {
         self.auto_expand = yes;
         self
@@ -138,7 +142,8 @@ impl Builder {
     /// * `memento_bits + fingerprint_bits <= 63` (a slot is one bit wider and
     ///   has to fit in 64 bits);
     /// * `6 <= quotient_bits` and `quotient_bits + fingerprint_bits <= 64`
-    ///   (the hash has 64 bits);
+    ///   (the hash has 64 bits), also if `quotient_bits` follows from
+    ///   `capacity`;
     /// * `0 < max_load_factor <= 1`.
     pub fn build(self) -> Result<MementoFilter, Error> {
         if !(self.max_load_factor > 0.0 && self.max_load_factor <= 1.0) {

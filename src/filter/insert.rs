@@ -154,7 +154,9 @@ impl MementoFilter {
         let (v, idx) = if m < bx.b {
             self.set_slot(bx.pos + 1, m);
             (bx.b, 0)
-        } else if m > bx.a {
+        } else if m >= bx.a {
+            // Another copy of the maximum goes behind the ones in the tail,
+            // where no cell has to move for it.
             self.set_slot(bx.pos, (bx.phi << self.r) | m);
             (bx.a, c)
         } else {

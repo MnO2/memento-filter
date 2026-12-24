@@ -65,8 +65,15 @@
 //! * **Growth is bounded.** Every doubling takes one fingerprint bit from the
 //!   entries already stored; [`MementoFilter::expand`] fails once the oldest
 //!   entry has none left, i.e. after the table has grown by a factor of
-//!   `2^fingerprint_bits` since that entry was inserted. Inserts keep working
-//!   until the table is physically full.
+//!   `2^fingerprint_bits` since that entry was inserted. Quotient and
+//!   fingerprint also have to fit in 64 hash bits, so no table grows beyond
+//!   `2^(64 - fingerprint_bits)` slots; that matters for long fingerprints
+//!   only.
+//! * **A table that cannot grow gets slow before it is full.** Inserts keep
+//!   working until it is physically full, but each one shifts everything up to
+//!   the next free slot. Beyond a load of about 0.95 that distance climbs
+//!   steeply: the last inserts take hundreds of times as long as those at 0.9,
+//!   and more in a large table.
 //! * **Keys are `u64`.** Longer or variable-length keys have to be mapped to
 //!   64 bits in an order-preserving way first.
 //!

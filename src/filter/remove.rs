@@ -114,15 +114,17 @@ impl MementoFilter {
         let big = self.mmask as usize;
         let (c, nd) = (bx.count, bx.nd);
         let tb = (bx.pos + 2) * w;
-        // Which tail cell leaves, and what replaces a removed extreme.
-        let idx = if m == bx.b {
-            let new_min = self.cell(tb, nd);
-            self.set_slot(bx.pos + 1, new_min);
-            0
-        } else if m == bx.a {
+        // Which tail cell leaves, and what replaces a removed extreme. The
+        // maximum first: in a box of equal mementos it is also the minimum,
+        // and taking the last cell moves no other.
+        let idx = if m == bx.a {
             let new_max = self.cell(tb, nd + c - 1);
             self.set_slot(bx.pos, (bx.phi << self.r) | new_max);
             c - 1
+        } else if m == bx.b {
+            let new_min = self.cell(tb, nd);
+            self.set_slot(bx.pos + 1, new_min);
+            0
         } else {
             let i = self.tail_lower_bound(tb, nd, c, m);
             debug_assert!(i < c && self.cell(tb, nd + i) == m);

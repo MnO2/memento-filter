@@ -200,9 +200,11 @@ the filter answers "maybe" unless it is empty.
 field. If there is one, the memento is added to it; otherwise a new one-slot
 box is placed where it keeps the run ordered. Either way the run may need more
 slots. They are taken from the nearest free slots to the right, and everything
-in between shifts over, as in any quotient filter. A new entry never joins a
-box with a shorter fingerprint, even if it matches: boxes are keyed by the
-exact field.
+in between shifts over, as in any quotient filter. The distance to a free slot
+climbs steeply beyond a load of about 0.95, which is where the table doubles by
+default; a table that cannot double keeps accepting keys, but ever more slowly.
+A new entry never joins a box with a shorter fingerprint, even if it matches:
+boxes are keyed by the exact field.
 
 **Remove.** The filter collects the boxes whose field matches the key and
 which hold its memento, and removes the memento from the one with the
@@ -221,7 +223,8 @@ with the lowest fingerprint bit added on top, and the field shifts to drop
 that bit. Entries of one old run thus split between two new runs, one in each
 half of the new table, and boxes move as a whole. The new table is written
 front to back in two passes over the old one. Expansion fails, changing
-nothing, if some entry has no fingerprint bit left.
+nothing, if some entry has no fingerprint bit left, or if the quotient and a
+fresh fingerprint already use all 64 bits of the hash.
 
 ## Space
 

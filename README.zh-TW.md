@@ -102,7 +102,8 @@ cargo run --release --example growth       # 自動擴張與它的上限
 - **重複的 key 會計數。** 插入兩次就要刪除兩次。
 - **只刪除確實存在的 key。** 和所有以 fingerprint 為基礎的 filter 一樣，刪除一個從未插入的 key 可能會刪到相撞的 entry，讓那個 entry 原本代表的 key 之後出現 false negative。
 - **超長區間採保守回答。** 跨越超過 `max_range_probes`（預設 256）個 partition 的查詢不會逐一 probe，只要 filter 不是空的就回答 `true`。
-- **擴張有上限。** 每次加倍，既有的 entry 會各讓出一個 fingerprint bit，新的 entry 則拿到完整長度。最老的 entry 沒有 bit 可讓時，`expand()` 回傳 `Error::FingerprintExhausted`；也就是 filter 相對於最老的 entry 最多長大 `2^f` 倍。在表真正填滿之前，insert 仍可繼續。
+- **擴張有上限。** 每次加倍，既有的 entry 會各讓出一個 fingerprint bit，新的 entry 則拿到完整長度。最老的 entry 沒有 bit 可讓時，`expand()` 回傳 `Error::FingerprintExhausted`；也就是 filter 相對於最老的 entry 最多長大 `2^f` 倍。另外，quotient 與 fingerprint 合計不能超過 64 個雜湊 bit，所以表最多只能長到 `2^(64 - f)` 個 slot；只有 fingerprint 很長時才會碰到這個限制。
+- **無法再擴張的表，在填滿之前就會變慢。** 在表真正填滿之前 insert 都能繼續，但每次都要把到下一個空 slot 為止的內容往後移。負載超過約 0.95 之後，這段距離會急遽變長，最後幾次插入的時間是負載 0.9 時的數百倍，表越大差距越大。
 - **key 是 `u64`。** 更長或不定長的 key 必須先以保序的方式對應到 64 bit。
 - **執行緒安全。** 查詢用 `&self`、更新用 `&mut self`。filter 是 `Send + Sync`，本身不做任何 lock。
 
@@ -153,7 +154,7 @@ range query 把它碰到的 prefix 拿去雜湊（區間不超過一個 partitio
 
 1. 模型被編譯成執行檔。同一份操作腳本先交給它執行，再在 Rust filter 上重放；兩邊的答案與表裡的每一個 slot 都必須相同。repository 裡存有 16 份這樣的腳本，`cargo test` 就會檢查；CI 還會現場產生新的腳本。
 2. 另一份以 Rust 寫成、刻意寫得很笨的獨立模型，在長時間的隨機操作中每一步都和 filter 比對。
-3. mutation testing 對 filter 逐一注入 45 個錯誤，上述測試全部抓得到。
+3. mutation testing 對 filter 逐一注入 52 個錯誤，上述測試全部抓得到。
 
 定理清單、前提假設，以及沒有涵蓋的部分，見 [docs/verification.md](docs/verification.md)。主要的缺口有兩個：Rust 程式碼本身沒有形式化證明；false positive 的*機率*是以統計測試檢查的，沒有形式化。
 

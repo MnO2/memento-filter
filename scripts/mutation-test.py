@@ -9,6 +9,9 @@ minutes. Usage:
 
     python3 scripts/mutation-test.py [scratch-dir]
 
+The scratch directory must be outside the repository; its subdirectory `crate`
+is deleted and written again for every mutant.
+
 `cargo fmt` must have been run first: the patterns match formatted source.
 Every pattern must occur exactly once in the sources, so a refactoring that
 moves or rewrites a mutated line makes this script fail loudly rather than
@@ -77,6 +80,14 @@ MUTANTS = [
     ("expand-phi", "let phi = ((bits >> 1) << (age + 2)) | (1 << (age + 1));", "let phi = ((bits >> 1) << (age + 1)) | (1 << age);"),
     ("exhausted-count", "usize::from(age + 1 == self.f)", "usize::from(age == self.f)"),
     ("exhausted-drop", "self.exhausted -= 1;", ""),
+    ("quotient-limit", "return Err(Error::QuotientLimit);", "return Err(Error::Full);"),
+    # parameters and accessors
+    ("expand-threshold", "self.used >= self.expand_at", "self.used > self.expand_at"),
+    ("max-load", "((nslots as f64) * cfg.max_load) as usize", "((nslots as f64) * 0.95) as usize"),
+    ("max-load-kept", "max_load: self.max_load,", "max_load: 0.95,"),
+    ("capacity-load", "self.capacity as f64 / self.max_load_factor", "self.capacity as f64"),
+    ("range-excluded", "match x.checked_add(1) {", "match Some(x).filter(|&x| x < u64::MAX) {"),
+    ("memory-usage", "self.meta.len() * 8 + self.offsets.len() * 2 + self.slots.len() * 8", "self.slots.len() * 8"),
     # allocation
     ("alloc-trial", "trial.try_reserve_exact(n).ok()?;", ""),
 ]
@@ -104,8 +115,13 @@ def fresh_copy(work: pathlib.Path) -> None:
 
 
 def main() -> int:
-    scratch = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.mkdtemp(prefix="memento-mut-"))
+    scratch = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="memento-mut-")).resolve()
     work, target = scratch / "crate", scratch / "target"
+    # Inside the repository, the copy would copy itself; around it, clearing the
+    # copy would delete the repository.
+    if work.is_relative_to(ROOT) or ROOT.is_relative_to(work):
+        print(f"the scratch directory must be outside the repository: {scratch}")
+        return 2
     sources = {path: path.read_text() for path in sorted((ROOT / "src").rglob("*.rs"))}
     # Where each pattern lives; it must occur exactly once across all files.
     homes, bad = {}, []

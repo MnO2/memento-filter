@@ -15,6 +15,15 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Documentation: the false positive rate of a filter that has expanded is
   higher than `load / 2^fingerprint_bits`, and a key can take up to 1.5 slots, so
   `Builder::capacity` is not a guarantee.
+- Documentation: a table has at most `2^(64 - fingerprint_bits)` slots, and
+  inserts into a table that cannot grow become slow before it is full.
+- The error for a `capacity` that needs too many quotient bits says so. It only
+  named `quotient_bits`, which the caller may not have set.
+
+### Changed
+
+- Adding or removing a copy of the largest key of a partition no longer shifts
+  the partition's other keys. Storing many copies of one key is much faster.
 
 ## 0.1.1 - 2026-12-22
 

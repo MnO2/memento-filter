@@ -146,7 +146,7 @@ right answer for every bit of the table, and the model computes it.
    configuration, draining a filter back to an all-zero table, and a single
    box of 75 000 mementos, which exercises block offsets beyond 16 bits.
 3. **Mutation testing**
-   ([`scripts/mutation-test.py`](../scripts/mutation-test.py)). Forty-five
+   ([`scripts/mutation-test.py`](../scripts/mutation-test.py)). Fifty-two
    hand-written bugs are injected into the filter one at a time: off-by-one
    errors in offset updates, tail shifts and range splitting, a wrong choice
    of entry on deletion, a missing sort on expansion, and so on. The tests

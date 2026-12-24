@@ -288,7 +288,7 @@ impl MementoFilter {
         }
         if qbits.saturating_add(cfg.f) > 64 {
             return Err(Error::InvalidParameters(
-                "quotient_bits + fingerprint_bits must not exceed 64",
+                "quotient_bits (as set, or as capacity requires) + fingerprint_bits must not exceed 64",
             ));
         }
         let too_big = Error::InvalidParameters("table size does not fit in memory");

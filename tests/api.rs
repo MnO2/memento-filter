@@ -46,6 +46,10 @@ fn range_syntax_and_edges() {
         std::ops::Bound::Excluded(u64::MAX),
         std::ops::Bound::Unbounded
     )));
+    // An excluded start is not part of the range; 99 to 105 share a partition.
+    let after = |lo, hi| (std::ops::Bound::Excluded(lo), std::ops::Bound::Included(hi));
+    assert!(!f.may_contain_in(after(100, 105)));
+    assert!(f.may_contain_in(after(99, 105)));
     assert!(!f.may_contain_range(1, 99));
     assert!(!f.may_contain_range(101, 5000));
 }
@@ -98,6 +102,10 @@ fn invalid_parameters() {
         b().max_load_factor(1.5).build(),
         Err(Error::InvalidParameters(_))
     ));
+    // The caller has not set `quotient_bits`, so the message has to name what
+    // the caller did set.
+    let e = b().capacity(1 << 20).fingerprint_bits(50).memento_bits(4);
+    assert!(e.build().unwrap_err().to_string().contains("capacity"));
     // Valid widths, but the table is larger than any address space.
     assert!(matches!(
         b().quotient_bits(55).fingerprint_bits(9).build(),
@@ -226,6 +234,100 @@ fn expansion_stops_when_fingerprints_run_out() {
     assert!(keys.len() > 100);
     assert!(keys.iter().all(|&k| g.may_contain(k)));
     g.check_invariants().unwrap();
+}
+
+#[test]
+fn expansion_stops_when_the_hash_runs_out_of_bits() {
+    // 55 fingerprint bits leave room for 9 quotient bits.
+    let mut f = MementoFilter::builder()
+        .quotient_bits(6)
+        .fingerprint_bits(55)
+        .memento_bits(4)
+        .build()
+        .unwrap();
+    let mut rng = Rng(8);
+    let mut keys = Vec::new();
+    let full = loop {
+        let k = rng.next();
+        match f.insert(k) {
+            Ok(()) => keys.push(k),
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(full, Error::Full);
+    assert_eq!(f.quotient_bits(), 9);
+    // The limit is the hash: every entry has fingerprint bits left.
+    let before = f.dump();
+    assert_eq!(f.expand(), Err(Error::QuotientLimit));
+    assert_eq!(f.dump(), before);
+    assert!(keys.iter().all(|&k| f.may_contain(k)));
+    f.check_invariants().unwrap();
+}
+
+#[test]
+fn max_load_factor_decides_when_the_table_grows() {
+    for load in [0.25, 0.5, 1.0] {
+        let mut f = MementoFilter::builder()
+            .quotient_bits(6)
+            .fingerprint_bits(16)
+            .max_load_factor(load)
+            .build()
+            .unwrap();
+        let mut rng = Rng(17);
+        // Several doublings: a grown table has to keep the setting.
+        while f.quotient_bits() < 10 {
+            let (q, reached) = (f.quotient_bits(), f.load_factor() >= load);
+            f.insert(rng.next()).unwrap();
+            assert_eq!(
+                f.quotient_bits(),
+                q + u32::from(reached),
+                "max_load_factor {load}, table of 2^{q} slots"
+            );
+        }
+    }
+}
+
+#[test]
+fn capacity_accounts_for_the_load_factor() {
+    for (keys, load, qbits) in [
+        (64, 1.0, 6),
+        (65, 1.0, 7),
+        (64, 0.95, 7),
+        (1000, 0.95, 11),
+        (1000, 0.25, 12),
+    ] {
+        let mut f = MementoFilter::builder()
+            .capacity(keys)
+            .max_load_factor(load)
+            .fingerprint_bits(16)
+            .build()
+            .unwrap();
+        assert_eq!(f.quotient_bits(), qbits, "{keys} keys at load {load}");
+        // One key per partition takes one slot, so all of them fit.
+        let mut rng = Rng(29);
+        for _ in 0..keys {
+            f.insert(rng.next()).unwrap();
+        }
+        assert_eq!(f.quotient_bits(), qbits, "grew before it held {keys} keys");
+    }
+}
+
+#[test]
+fn memory_usage_matches_the_documented_slot_size() {
+    let (f_bits, r) = (10, 8);
+    let f = MementoFilter::builder()
+        .quotient_bits(16)
+        .fingerprint_bits(f_bits)
+        .memento_bits(r)
+        .build()
+        .unwrap();
+    let per_slot = f.memory_usage() as f64 * 8.0 / f.capacity() as f64;
+    let documented = f64::from(f_bits + r + 1) + 2.25;
+    // The spare slots at the end add `10 / sqrt(2^16)`, about 4%.
+    assert!(
+        per_slot >= documented && per_slot <= documented * 1.05,
+        "{per_slot} bits per slot, documented are {documented}"
+    );
 }
 
 #[test]
